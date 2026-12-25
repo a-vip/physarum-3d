@@ -1,11 +1,5 @@
 /**
- * <physarum-3d> Web Component — Drop-in Embed Script
- *
- * Usage:
- *   <script src="https://a-vip.github.io/physarum-3d/embed.js"></script>
- *   <physarum-3d preset="plasmodium" controls="minimal" autorotate="1"
- *     style="display:block;width:100%;aspect-ratio:16/10;border-radius:12px;overflow:hidden;">
- *   </physarum-3d>
+ * <physarum-3d> Web Component — Drop-in Embed Script (supports mode="3d" or mode="2d")
  */
 (function () {
   if (customElements.get('physarum-3d')) return;
@@ -18,14 +12,14 @@
 
   class Physarum3DElement extends HTMLElement {
     static get observedAttributes() {
-      return ['preset', 'controls', 'autorotate', 'theme', 'agents', 'res', 'transparent', 'src'];
+      return ['mode', 'preset', 'controls', 'autorotate', 'theme', 'agents', 'res', 'transparent', 'src'];
     }
 
     constructor() {
       super();
       this.attachShadow({ mode: 'open' });
       this._iframe = document.createElement('iframe');
-      this._iframe.setAttribute('title', 'Physarum 3D Simulation');
+      this._iframe.setAttribute('title', 'Physarum Simulation');
       this._iframe.setAttribute('allow', 'fullscreen');
       this._iframe.setAttribute('loading', 'lazy');
       Object.assign(this._iframe.style, {
@@ -50,7 +44,8 @@
 
     _updateSrc() {
       const base = this.getAttribute('src') || detectedBase || DEFAULT_BASE;
-      const q = new URLSearchParams({ embed: '1' });
+      const mode = this.getAttribute('mode') === '2d' ? '2d' : '3d';
+      const q = new URLSearchParams({ embed: '1', mode });
       const preset = this.getAttribute('preset');
       const controls = this.getAttribute('controls') ?? 'minimal';
       const autorotate = this.getAttribute('autorotate') ?? '1';
@@ -59,9 +54,11 @@
       const res = this.getAttribute('res');
       const transparent = this.getAttribute('transparent');
 
-      if (preset) q.set('preset', preset);
+      if (mode === '3d') {
+        if (preset) q.set('preset', preset);
+        q.set('autorotate', autorotate);
+      }
       q.set('controls', controls);
-      q.set('autorotate', autorotate);
       if (theme !== null) q.set('theme', theme);
       if (agents) q.set('agents', agents);
       if (res) q.set('res', res);
@@ -79,10 +76,11 @@
     play() { this._send({ type: 'play' }); }
     pause() { this._send({ type: 'pause' }); }
     step() { this._send({ type: 'step' }); }
-    reset(spawnPattern) { this._send({ type: 'reset', spawnPattern }); }
+    reset() { this._send({ type: 'reset' }); }
+    setMode(mode) { this._send({ type: 'setMode', mode }); }
     setPreset(preset) { this._send({ type: 'setPreset', preset }); }
     setParam(key, value) { this._send({ type: 'setParam', key, value }); }
-    addFood(x = 0.5, y = 0.5, z = 0.5, r = 0.048) { this._send({ type: 'addFood', x, y, z, r }); }
+    addFood(x = 0.5, y = 0.5, z = 0.5, r = 0.045) { this._send({ type: 'addFood', x, y, z, r }); }
     clearFood() { this._send({ type: 'clearFood' }); }
   }
 

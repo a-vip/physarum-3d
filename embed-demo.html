@@ -85,13 +85,15 @@
       <h2>1. Inline Web Component (with JavaScript Control API)</h2>
       <p class="sub">Uses <code>embed.js</code> loaded from the same origin and controlled via <code>postMessage</code>.</p>
       <div class="frame-box">
-        <physarum-3d id="hero-sim" src="./index.html" preset="plasmodium" controls="minimal" autorotate="1" style="width:100%;height:100%;"></physarum-3d>
+        <physarum-3d id="hero-sim" src="./index.html" mode="3d" preset="klein3d" controls="minimal" autorotate="1" style="width:100%;height:100%;"></physarum-3d>
       </div>
       <div class="controls">
+        <button onclick="document.getElementById('hero-sim').setMode('2d')">2D Original (1:1)</button>
+        <button onclick="document.getElementById('hero-sim').setMode('3d')">3D View</button>
+        <button onclick="document.getElementById('hero-sim').setPreset('klein3d')">Klein 3D</button>
         <button onclick="document.getElementById('hero-sim').setPreset('plasmodium')">Plasmodium</button>
         <button onclick="document.getElementById('hero-sim').setPreset('multispecies')">Multi-Species</button>
         <button onclick="document.getElementById('hero-sim').setPreset('cosmic')">Cosmic Web</button>
-        <button onclick="document.getElementById('hero-sim').setPreset('food')">Bio-Foraging</button>
         <button onclick="document.getElementById('hero-sim').pause()">Pause</button>
         <button onclick="document.getElementById('hero-sim').play()">Play</button>
         <button onclick="document.getElementById('hero-sim').reset()">Reset</button>

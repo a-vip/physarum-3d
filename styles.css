@@ -72,14 +72,58 @@ body.transparent-bg .app {
   position: fixed;
   top: max(14px, env(safe-area-inset-top));
   left: max(14px, env(safe-area-inset-left));
-  z-index: 20;
-  padding: 9px 14px;
+  z-index: 25;
+  padding: 9px 12px;
   border-radius: 12px;
   background: var(--glass);
   border: 1px solid var(--border);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  pointer-events: none;
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.engine-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+}
+
+.eng-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.eng-btn:hover {
+  color: var(--text);
+}
+
+.eng-btn.active {
+  background: var(--accent);
+  color: #0b0d14;
+}
+
+body.mode-2d .only-3d {
+  display: none !important;
+}
+
+body.mode-3d .only-2d {
+  display: none !important;
 }
 
 .brand-title-row {
