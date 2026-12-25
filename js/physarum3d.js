@@ -32,10 +32,10 @@ const ATLAS_LAYOUTS = {
 };
 
 export const QUALITY_TIERS_3D = {
-  lite:    { gridSize: 64,  numAgents: 50000,  raySteps: 44,  fastSense: 1, maxCanvasDim: 720,  maxDpr: 1.25 },
-  mobile:  { gridSize: 64,  numAgents: 100000, raySteps: 48,  fastSense: 1, maxCanvasDim: 760,  maxDpr: 1.25 },
-  desktop: { gridSize: 96,  numAgents: 100000, raySteps: 84,  fastSense: 0, maxCanvasDim: 1280, maxDpr: 1.5  },
-  ultra:   { gridSize: 128, numAgents: 150000, raySteps: 112, fastSense: 0, maxCanvasDim: 1600, maxDpr: 2.0  },
+  lite:    { gridSize: 64,  numAgents: 60000,  raySteps: 44, fastSense: 1, maxCanvasDim: 720,  maxDpr: 1.25 },
+  mobile:  { gridSize: 96,  numAgents: 120000, raySteps: 48, fastSense: 1, maxCanvasDim: 760,  maxDpr: 1.25 },
+  desktop: { gridSize: 128, numAgents: 250000, raySteps: 76, fastSense: 0, maxCanvasDim: 1280, maxDpr: 1.5  },
+  ultra:   { gridSize: 128, numAgents: 400000, raySteps: 96, fastSense: 0, maxCanvasDim: 1600, maxDpr: 2.0  },
 };
 
 const FLOATS_PER_AGENT = 10; // pos(3) + vel(3) + meta(4)
@@ -55,7 +55,7 @@ export class Physarum3D {
       this.gridSize = Number(options.gridSize);
     }
     if (options.numAgents) {
-      this.numAgents = Math.max(5000, Math.min(250000, Math.round(Number(options.numAgents))));
+      this.numAgents = Math.max(10000, Math.min(450000, Math.round(Number(options.numAgents))));
     }
 
     this.currentPresetId = options.preset && PRESETS[options.preset] ? options.preset : 'klein3d';
@@ -186,14 +186,14 @@ export class Physarum3D {
       'u_Volume', 'u_GridSize', 'u_Tiles',
       'u_TimeDelta', 'u_TotalTime', 'u_MoveSpeed',
       'u_SensorOffsetDst', 'u_SensorSize', 'u_SensorAngleRad',
-      'u_TurnAngleRad', 'u_SteerRandomness', 'u_FastSense',
+      'u_TurnAngleRad', 'u_SteerRandomness', 'u_Divergence', 'u_FastSense',
       'u_BoundaryMode', 'u_NumSpecies', 'u_CrossSpeciesWeight', 'u_Chemorepulsion',
       'u_FoodAttraction', 'u_OscillationAmp', 'u_OscillationFreq',
       'u_LightEnabled', 'u_LightPos', 'u_LightRadius', 'u_LightStrength',
     ]);
 
     this.depositProg = this._createProgram(PARTICLE_DEPOSIT_VERT, PARTICLE_DEPOSIT_FRAG, 'particleDeposit');
-    this.uDeposit = this._getUniforms(this.depositProg, ['u_GridSize', 'u_Tiles', 'u_NumSpecies']);
+    this.uDeposit = this._getUniforms(this.depositProg, ['u_GridSize', 'u_Tiles', 'u_NumSpecies', 'u_DepositAmount']);
 
     this.diffuseProg = this._createProgram(FULLSCREEN_VERT, VOLUME_DIFFUSE_FRAG, 'volumeDiffuse');
     this.uDiffuse = this._getUniforms(this.diffuseProg, [
@@ -301,13 +301,14 @@ export class Physarum3D {
         pz = 0.5 + pDir[2] * r;
         dx = -pDir[0]; dy = -pDir[1]; dz = -pDir[2];
       } else {
-        // Exact 3D version of MaximilianKlein/physarum inward initialization
+        // Organic mixed inward + isotropic 3D directions so expansion blooms immediately
         px = Math.random();
         py = Math.random();
         pz = Math.random();
-        dx = -(px - 0.5);
-        dy = -(py - 0.5);
-        dz = -(pz - 0.5);
+        const iso = randomUnitVec3();
+        dx = -(px - 0.5) * 0.5 + iso[0] * 0.5;
+        dy = -(py - 0.5) * 0.5 + iso[1] * 0.5;
+        dz = -(pz - 0.5) * 0.5 + iso[2] * 0.5;
       }
 
       const len = Math.hypot(dx, dy, dz) || 1;
@@ -403,6 +404,7 @@ export class Physarum3D {
     gl.uniform1f(this.uUpdate.u_SensorAngleRad, p.sensorAngleRad);
     gl.uniform1f(this.uUpdate.u_TurnAngleRad, p.turnAngleRad);
     gl.uniform1f(this.uUpdate.u_SteerRandomness, p.steerRandomness);
+    gl.uniform1f(this.uUpdate.u_Divergence, p.divergence ?? 0.025);
     gl.uniform1f(this.uUpdate.u_FastSense, this.fastSense ? 1.0 : 0.0);
     gl.uniform1i(this.uUpdate.u_BoundaryMode, Math.round(p.boundaryMode));
     gl.uniform1i(this.uUpdate.u_NumSpecies, Math.round(p.numSpecies));
@@ -427,21 +429,25 @@ export class Physarum3D {
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
 
-    // 2. DEPOSIT FULL 1.0 TRAIL VIA gl.MAX
+    // 2. CALIBRATED ADDITIVE DEPOSIT (1 scout = ~0.26, 4+ converged agents saturate at 1.0)
+    const depositAmount = Math.min(
+      0.45,
+      Math.max(0.14, 0.26 * (250000 / Math.max(50000, this.numAgents)) * Math.pow(this.gridSize / 128, 2.0))
+    );
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.volumeFBO[readVol]);
     gl.viewport(0, 0, this.atlasWidth, this.atlasHeight);
     gl.colorMask(true, true, true, false);
     gl.enable(gl.BLEND);
-    gl.blendEquation(gl.MAX);
+    gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(this.depositProg);
     gl.uniform1i(this.uDeposit.u_GridSize, this.gridSize);
     gl.uniform2i(this.uDeposit.u_Tiles, this.tilesX, this.tilesY);
     gl.uniform1i(this.uDeposit.u_NumSpecies, Math.round(p.numSpecies));
+    gl.uniform1f(this.uDeposit.u_DepositAmount, depositAmount);
     gl.bindVertexArray(this.agentVAOs[writeAgent]);
     gl.drawArrays(gl.POINTS, 0, this.numAgents);
     gl.bindVertexArray(null);
-    gl.blendEquation(gl.FUNC_ADD);
     gl.disable(gl.BLEND);
     gl.colorMask(true, true, true, true);
 
@@ -534,7 +540,7 @@ export class Physarum3D {
       gl.uniform1f(this.uAgents.u_FovTan, this.camera.fovTan);
       gl.uniform1f(this.uAgents.u_Aspect, this.canvas.width / Math.max(1, this.canvas.height));
       gl.uniform1f(this.uAgents.u_CutawayZ, p.cutawayZ);
-      gl.uniform1f(this.uAgents.u_PointSize, 2.35 * dpr);
+      gl.uniform1f(this.uAgents.u_PointSize, 1.65 * dpr);
       gl.uniform1f(this.uAgents.u_AgentBrightness, p.agentBrightness * p.brightness);
       gl.uniform1i(this.uAgents.u_NumSpecies, Math.round(p.numSpecies));
       gl.uniform1i(this.uAgents.u_Palette, paletteId);
@@ -638,6 +644,14 @@ export class Physarum3D {
       this.camera.reset(value);
       this.reset(value === 2 ? 'sphere' : 'cube');
     }
+  }
+
+  setAgentCount(count) {
+    const n = Math.max(20000, Math.min(450000, Math.round(Number(count) || 250000)));
+    if (!this.gl || n === this.numAgents) return;
+    this.numAgents = n;
+    this._buildAgentBuffers(PRESETS[this.currentPresetId]?.spawnPattern || 'cube');
+    this.frameCount = 0;
   }
 
   setFoodLayout(layoutName) {

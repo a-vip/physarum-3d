@@ -95,6 +95,7 @@ uniform int u_SensorSize;
 uniform float u_SensorAngleRad;
 uniform float u_TurnAngleRad;
 uniform float u_SteerRandomness;
+uniform float u_Divergence;
 uniform float u_FastSense;
 
 uniform int u_BoundaryMode;         // 0: cube bounce, 1: torus wrap, 2: bio-dome sphere
@@ -165,20 +166,18 @@ float evaluateSample(vec3 p, vec3 speciesMask) {
   return score;
 }
 
-// Fast O(1) 3D sensing kernel:
+// Fast O(1) 3D sensing kernel along the agent's unique sensing plane:
 //   - Single hardware trilinear tap on mobile / sensorSize <= 1
-//   - Symmetric 4-point regular tetrahedron on desktop when sensorSize >= 2
-float senseDirection(vec3 pos, vec3 sensorDir, vec3 speciesMask) {
-  vec3 center = pos + sensorDir * u_SensorOffsetDst;
+//   - 3-tap micro-spread along tanVec on desktop when sensorSize >= 2
+float senseDirection(vec3 pos, vec3 sensorDir, float sensorDist, vec3 tanVec, vec3 speciesMask) {
+  vec3 center = pos + sensorDir * sensorDist;
   if (u_SensorSize <= 1 || u_FastSense > 0.5) {
     return evaluateSample(center, speciesMask);
   }
-  float r = float(u_SensorSize - 1) * 0.5 / float(u_GridSize);
-  float s = 0.0;
-  s += evaluateSample(center + vec3( r,  r,  r), speciesMask);
-  s += evaluateSample(center + vec3( r, -r, -r), speciesMask);
-  s += evaluateSample(center + vec3(-r,  r, -r), speciesMask);
-  s += evaluateSample(center + vec3(-r, -r,  r), speciesMask);
+  float r = float(u_SensorSize - 1) * 0.45 / float(u_GridSize);
+  float s = evaluateSample(center, speciesMask) * 2.0;
+  s += evaluateSample(center + tanVec * r, speciesMask);
+  s += evaluateSample(center - tanVec * r, speciesMask);
   return s * 0.25;
 }
 
@@ -223,52 +222,67 @@ void main() {
   float rand2 = scaleToRange01(seed2);
   uint seed3 = hash(seed2 + 31u);
   float rand3 = scaleToRange01(seed3);
+  uint seed4 = hash(seed3 + 47u);
+  float rand4 = scaleToRange01(seed4);
 
-  // Randomly rolled orthonormal basis around heading eliminates cubic axis bias
+  // Persistent per-agent biological heterogeneity (unique speed & sensory reach)
+  float traitA = meta.w;
+  float traitB = fract(meta.w * 13.37 + 0.29);
+  float mySO = u_SensorOffsetDst * (0.82 + 0.36 * traitA);
+  float mySpeed = u_MoveSpeed * (0.85 + 0.30 * traitB);
+
+  // Unique randomly oriented 3D sensing plane per agent each frame
+  // (3D Monte Carlo Physarum Machine lift of the 2D F/L/R triad)
   vec3 r0, u0;
   buildOrthonormalBasis(dir, r0, u0);
   float roll = rand2 * 6.2831853;
-  float cr = cos(roll);
-  float sr = sin(roll);
-  vec3 right = r0 * cr + u0 * sr;
-  vec3 up = -r0 * sr + u0 * cr;
+  vec3 tanVec = r0 * cos(roll) + u0 * sin(roll);
 
   float sa = u_SensorAngleRad;
   float ca = cos(sa);
   float ssa = sin(sa);
 
-  // Exact 3D lift of Klein's Forward / Left / Right triad
-  float wF = senseDirection(pos, dir, speciesMask);
-  float wL = senseDirection(pos, normalize(dir * ca - right * ssa), speciesMask);
-  float wR = senseDirection(pos, normalize(dir * ca + right * ssa), speciesMask);
-  float wU = senseDirection(pos, normalize(dir * ca + up * ssa), speciesMask);
-  float wD = senseDirection(pos, normalize(dir * ca - up * ssa), speciesMask);
+  // 3 probes in this agent's unique 3D plane (Forward, -Tangent, +Tangent)
+  float wF = senseDirection(pos, dir, mySO, tanVec, speciesMask);
+  float wL = senseDirection(pos, normalize(dir * ca - tanVec * ssa), mySO, tanVec, speciesMask);
+  float wR = senseDirection(pos, normalize(dir * ca + tanVec * ssa), mySO, tanVec, speciesMask);
 
-  float turnScale = mix(1.0, rand1, clamp(u_SteerRandomness, 0.0, 1.0));
+  float turnScale = mix(0.30, 1.0, rand1);
   float turnAngle = clamp(turnScale * u_TurnAngleRad, 0.0, 1.5707);
 
-  float maxSide = max(max(wL, wR), max(wU, wD));
-  float minSide = min(min(wL, wR), min(wU, wD));
-
-  if (wF > maxSide) {
-    // Forward strongest: stay straight along vein (exact Klein / Jones 2010 rule)
-  } else if (wF < minSide) {
-    // Forward weakest: turn randomly in tangent plane
-    float phi = rand3 * 6.2831853;
-    vec3 randTan = normalize(right * cos(phi) + up * sin(phi));
-    dir = rotateTowards(dir, randTan, turnAngle);
-  } else {
-    vec3 steer = (wR - wL) * right + (wU - wD) * up;
-    float sLen = length(steer);
-    if (sLen > 1e-6) {
-      dir = rotateTowards(dir, steer / sLen, turnAngle);
+  // Jeff Jones (2010) pCD + MCPM stochastic steering (SE = 1.6)
+  if (rand4 < u_Divergence) {
+    // Spontaneous exploratory divergence: break away from neighbors to sprout new tendrils
+    float divAngle = (rand3 - 0.5) * 2.0 * u_TurnAngleRad * 1.35;
+    dir = rotateTowards(dir, tanVec, divAngle);
+  } else if (wF > wL && wF > wR) {
+    // Lock onto reinforced vein with tiny organic micro-drift
+    dir = rotateTowards(dir, tanVec, (rand3 - 0.5) * 0.05);
+  } else if (wF < wL && wF < wR) {
+    // Fork / saddle: pick unique random side to diverge cleanly
+    float signDir = (rand3 < 0.5) ? -1.0 : 1.0;
+    dir = rotateTowards(dir, tanVec, signDir * turnAngle);
+  } else if (wR > wL) {
+    // MCPM sampling exponent SE = 1.6 governs probabilistic turn acceptance
+    float pr = pow(max(0.0, wR) + 0.015, 1.6);
+    float pf = pow(max(0.0, wF) + 0.015, 1.6);
+    float pAcc = pr / (pr + pf);
+    if (rand4 < max(0.28, pAcc)) {
+      dir = rotateTowards(dir, tanVec, turnAngle);
+    }
+  } else if (wL > wR) {
+    float pl = pow(max(0.0, wL) + 0.015, 1.6);
+    float pf = pow(max(0.0, wF) + 0.015, 1.6);
+    float pAcc = pl / (pl + pf);
+    if (rand4 < max(0.28, pAcc)) {
+      dir = rotateTowards(dir, tanVec, -turnAngle);
     }
   }
 
   // Optional peristaltic shuttle streaming (Alim et al. 2013)
   float wave = sin(u_TotalTime * u_OscillationFreq + dot(pos, vec3(9.0, 7.0, 8.0)) + meta.y * 6.2831853);
   float osc = 1.0 + u_OscillationAmp * wave;
-  float speed = u_MoveSpeed * max(0.35, osc);
+  float speed = mySpeed * max(0.35, osc);
 
   vec3 newPos = pos + dir * speed * u_TimeDelta;
 
@@ -363,10 +377,12 @@ void main() {
 
 export const PARTICLE_DEPOSIT_FRAG = /* glsl */ `#version 300 es
 precision highp float;
+uniform float u_DepositAmount;
 in vec3 v_Color;
 out vec4 o_Color;
 void main() {
-  o_Color = vec4(v_Color, 0.0);
+  // Calibrated additive chemical deposit: 1 scout leaves ~0.26, 4+ converged agents saturate at 1.0
+  o_Color = vec4(v_Color * u_DepositAmount, 0.0);
 }
 `;
 
@@ -640,11 +656,11 @@ void main() {
       t += dt;
     }
 
-    vec3 mipCol = mapPalette(mipRgb, mipVal, mipDepth) * smoothstep(0.02, 0.90, mipVal);
+    vec3 mipCol = mapPalette(mipRgb, mipVal, mipDepth) * smoothstep(0.06, 0.94, mipVal);
     vec3 volCol = clamp((mipCol * 0.78 + occCol * 0.36) * u_Brightness * u_TrailAura, 0.0, 1.0);
     finalCol = max(finalCol, volCol);
     finalCol += vec3(0.65, 0.72, 0.85) * max(wireFront, wireBack);
-    finalAlpha = max(finalAlpha, max(smoothstep(0.02, 0.85, mipVal) * u_TrailAura, (1.0 - trans) * u_TrailAura));
+    finalAlpha = max(finalAlpha, max(smoothstep(0.06, 0.88, mipVal) * u_TrailAura, (1.0 - trans) * u_TrailAura));
     finalAlpha = max(finalAlpha, max(wireFront, wireBack));
   }
 
@@ -739,11 +755,11 @@ void main() {
 
   vec2 ndc = vec2(vx / (vz * u_FovTan * u_Aspect), vy / (vz * u_FovTan));
   gl_Position = vec4(ndc, clamp((vz - 0.1) / 5.0, -1.0, 1.0), 1.0);
-  gl_PointSize = clamp(u_PointSize / max(0.35, vz), 1.0, 2.5);
+  gl_PointSize = clamp(u_PointSize / max(0.45, vz), 1.0, 2.2);
 
   float dens = i_Meta.z;
-  float depthCue = mix(1.0, 0.24, clamp((vz - 0.85) / 1.8, 0.0, 1.0));
-  float veinWeight = 0.35 + 0.65 * smoothstep(0.04, 0.72, dens);
+  float depthCue = mix(1.0, 0.22, clamp((vz - 0.85) / 1.85, 0.0, 1.0));
+  float veinWeight = 0.52 + 0.48 * smoothstep(0.08, 0.78, dens);
 
   vec3 col;
   if (u_Palette == 0) {
@@ -774,7 +790,7 @@ in vec3 v_Col;
 in float v_Alpha;
 out vec4 o_Color;
 void main() {
-  float mask = smoothstep(0.5, 0.14, length(gl_PointCoord - 0.5));
+  float mask = smoothstep(0.5, 0.18, length(gl_PointCoord - 0.5));
   float a = v_Alpha * mask;
   if (a <= 0.002) discard;
   o_Color = vec4(v_Col * a, a);

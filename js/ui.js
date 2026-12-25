@@ -301,6 +301,7 @@ const SLIDERS_3D = [
   { id: 'sensorSize', fmt: (v) => `${Math.round(v)}` },
   { id: 'sensorAngleRad', fmt: (v) => `${v.toFixed(2)} rad` },
   { id: 'turnAngleRad', fmt: (v) => `${v.toFixed(2)} rad` },
+  { id: 'divergence', fmt: (v) => v.toFixed(3) },
   { id: 'moveSpeed', fmt: (v) => v.toFixed(2) },
   { id: 'diffuseRate', fmt: (v) => v.toFixed(1) },
   { id: 'decayRate', fmt: (v) => v.toFixed(2) },
@@ -332,6 +333,9 @@ function sync3DControlsFromSim() {
     if (el) el.value = String(Math.round(p[sel]));
   }
   document.getElementById('ctrl-autoRotate').checked = sim.camera.autoRotate;
+  document.getElementById('ctrl-agentCount').value = String(sim.numAgents);
+  document.getElementById('val-agentCount').textContent = sim.numAgents.toLocaleString();
+  drawerSub.textContent = `${sim.numAgents.toLocaleString()} unique agents`;
   document.querySelectorAll('.preset-card').forEach((c) => {
     c.classList.toggle('active', c.dataset.preset === sim.currentPresetId);
   });
@@ -397,7 +401,23 @@ document.getElementById('ctrl-quality').value = currentQuality;
 document.getElementById('ctrl-quality').addEventListener('change', (e) => {
   currentQuality = e.target.value;
   sim?.setQuality(currentQuality);
-  if (sim) drawerSub.textContent = `${sim.numAgents.toLocaleString()} unique agents`;
+  if (sim) {
+    drawerSub.textContent = `${sim.numAgents.toLocaleString()} unique agents`;
+    if (activeMode === '3d') {
+      document.getElementById('ctrl-agentCount').value = String(sim.numAgents);
+      document.getElementById('val-agentCount').textContent = sim.numAgents.toLocaleString();
+    }
+  }
+});
+document.getElementById('ctrl-agentCount').addEventListener('input', (e) => {
+  document.getElementById('val-agentCount').textContent = Number(e.target.value).toLocaleString();
+});
+document.getElementById('ctrl-agentCount').addEventListener('change', (e) => {
+  if (activeMode === '3d' && sim) {
+    const n = Number(e.target.value);
+    sim.setAgentCount(n);
+    drawerSub.textContent = `${sim.numAgents.toLocaleString()} unique agents`;
+  }
 });
 
 // Biology pointer tools

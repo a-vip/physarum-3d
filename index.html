@@ -125,8 +125,12 @@
             <input type="range" id="ctrl-sensorAngleRad" min="0.08" max="1.50" step="0.01" value="0.91" />
           </div>
           <div class="control-row">
-            <label for="ctrl-turnAngleRad">Turn Angle (RA) <span class="val" id="val-turnAngleRad">0.65 rad</span></label>
-            <input type="range" id="ctrl-turnAngleRad" min="0.05" max="1.55" step="0.01" value="0.65" />
+            <label for="ctrl-turnAngleRad">Turn Angle (RA) <span class="val" id="val-turnAngleRad">0.72 rad</span></label>
+            <input type="range" id="ctrl-turnAngleRad" min="0.05" max="1.55" step="0.01" value="0.72" />
+          </div>
+          <div class="control-row">
+            <label for="ctrl-divergence">Divergence (pCD) <span class="val" id="val-divergence">0.025</span></label>
+            <input type="range" id="ctrl-divergence" min="0" max="0.12" step="0.001" value="0.025" />
           </div>
           <div class="control-row">
             <label class="toggle-row">
@@ -162,12 +166,12 @@
               </select>
             </div>
             <div class="control-row">
-              <label for="ctrl-agentBrightness">Agent Glow (100k Points) <span class="val" id="val-agentBrightness">0.28</span></label>
-              <input type="range" id="ctrl-agentBrightness" min="0" max="0.80" step="0.01" value="0.28" />
+              <label for="ctrl-agentBrightness">Agent Glow <span class="val" id="val-agentBrightness">0.36</span></label>
+              <input type="range" id="ctrl-agentBrightness" min="0" max="0.85" step="0.01" value="0.36" />
             </div>
             <div class="control-row">
-              <label for="ctrl-trailAura">Trail Aura <span class="val" id="val-trailAura">0.42</span></label>
-              <input type="range" id="ctrl-trailAura" min="0" max="1.20" step="0.02" value="0.42" />
+              <label for="ctrl-trailAura">Trail Aura <span class="val" id="val-trailAura">0.34</span></label>
+              <input type="range" id="ctrl-trailAura" min="0" max="1.20" step="0.02" value="0.34" />
             </div>
             <div class="control-row">
               <label for="ctrl-brightness">Overall Brightness <span class="val" id="val-brightness">1.00</span></label>
@@ -265,12 +269,16 @@
             <div class="control-row">
               <label for="ctrl-quality">Performance Tier</label>
               <select id="ctrl-quality" class="select-input">
-                <option value="auto">Auto (100k agents)</option>
-                <option value="lite">Mobile Lite (50k / 64³)</option>
-                <option value="mobile">Mobile (100k / 64³)</option>
-                <option value="desktop">Desktop (100k / 96³)</option>
-                <option value="ultra">Ultra (150k / 128³)</option>
+                <option value="auto">Auto (250k desktop / 120k mobile)</option>
+                <option value="lite">Mobile Lite (60k / 64³)</option>
+                <option value="mobile">Mobile (120k / 96³)</option>
+                <option value="desktop">Desktop (250k / 128³)</option>
+                <option value="ultra">Ultra (400k / 128³)</option>
               </select>
+            </div>
+            <div class="control-row only-3d">
+              <label for="ctrl-agentCount">3D Agent Count <span class="val" id="val-agentCount">250,000</span></label>
+              <input type="range" id="ctrl-agentCount" min="50000" max="400000" step="10000" value="250000" />
             </div>
             <div class="action-strip wrap">
               <button id="btn-snap-png" class="chip-action">📷 Save PNG</button>
@@ -321,7 +329,7 @@
           <div class="embed-options">
             <label>Mode
               <select id="embed-opt-mode" class="select-input">
-                <option value="3d">Physarum 3D (100k agents)</option>
+                <option value="3d">Physarum 3D (250k agents)</option>
                 <option value="2d">Physarum 2D (100k agents)</option>
               </select>
             </label>
