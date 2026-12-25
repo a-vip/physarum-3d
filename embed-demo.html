@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Physarum 3D — Embed Examples</title>
+  <style>
+    :root {
+      --bg: #0b0e15;
+      --card: #121723;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f3f5fa;
+      --muted: #98a2b8;
+      --accent: #ffc83e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      line-height: 1.6;
+      padding: 36px 20px 64px;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; }
+    header { margin-bottom: 32px; }
+    header a { color: var(--accent); text-decoration: none; font-size: 13px; }
+    h1 { font-size: 32px; margin: 8px 0 8px; letter-spacing: -0.02em; }
+    p.lead { color: var(--muted); max-width: 68ch; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-bottom: 28px;
+    }
+    h2 { font-size: 18px; margin-bottom: 6px; }
+    .sub { color: var(--muted); font-size: 13.5px; margin-bottom: 14px; }
+    .frame-box {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #080a10;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    button {
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 200, 62, 0.35);
+      background: rgba(255, 200, 62, 0.14);
+      color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    pre {
+      margin-top: 14px;
+      padding: 12px;
+      background: #080b12;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 12px;
+      overflow-x: auto;
+      color: #d8f2ff;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a href="./">← Back to Full Physarum 3D App</a>
+      <h1>Embedding Physarum 3D on Your Website</h1>
+      <p class="lead">
+        Drop-in examples for blogs, research articles, WordPress, Notion, and interactive landing pages.
+        Both <code>&lt;physarum-3d&gt;</code> and standard <code>&lt;iframe&gt;</code> work on desktop and mobile.
+      </p>
+    </header>
+
+    <section class="card">
+      <h2>1. Inline Web Component (with JavaScript Control API)</h2>
+      <p class="sub">Uses <code>embed.js</code> loaded from the same origin and controlled via <code>postMessage</code>.</p>
+      <div class="frame-box">
+        <physarum-3d id="hero-sim" src="./index.html" preset="plasmodium" controls="minimal" autorotate="1" style="width:100%;height:100%;"></physarum-3d>
+      </div>
+      <div class="controls">
+        <button onclick="document.getElementById('hero-sim').setPreset('plasmodium')">Plasmodium</button>
+        <button onclick="document.getElementById('hero-sim').setPreset('multispecies')">Multi-Species</button>
+        <button onclick="document.getElementById('hero-sim').setPreset('cosmic')">Cosmic Web</button>
+        <button onclick="document.getElementById('hero-sim').setPreset('food')">Bio-Foraging</button>
+        <button onclick="document.getElementById('hero-sim').pause()">Pause</button>
+        <button onclick="document.getElementById('hero-sim').play()">Play</button>
+        <button onclick="document.getElementById('hero-sim').reset()">Reset</button>
+      </div>
+      <pre>&lt;script src="https://a-vip.github.io/physarum-3d/embed.js"&gt;&lt;/script&gt;
+&lt;physarum-3d preset="plasmodium" controls="minimal" autorotate="1"
+  style="display:block;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;"&gt;
+&lt;/physarum-3d&gt;</pre>
+    </section>
+
+    <section class="card">
+      <h2>2. Standard Responsive &lt;iframe&gt; (Chromeless Hero Art)</h2>
+      <p class="sub">Works anywhere HTML embeds are accepted (WordPress Custom HTML block, Ghost, Webflow, Substack).</p>
+      <div class="frame-box">
+        <iframe
+          src="./index.html?embed=1&preset=multispecies&controls=0&autorotate=1"
+          title="Physarum 3D Multi-Species"
+          style="width:100%;height:100%;border:0;"
+          loading="lazy"
+          allow="fullscreen">
+        </iframe>
+      </div>
+      <pre>&lt;iframe
+  src="https://a-vip.github.io/physarum-3d/?embed=1&amp;preset=multispecies&amp;controls=0&amp;autorotate=1"
+  title="Physarum 3D Multi-Species"
+  style="width:100%;aspect-ratio:16/9;border:0;border-radius:12px;overflow:hidden;"
+  loading="lazy" allow="fullscreen"&gt;
+&lt;/iframe&gt;</pre>
+    </section>
+  </div>
+  <script src="embed.js"></script>
+</body>
+</html>
