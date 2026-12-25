@@ -18,6 +18,8 @@ import {
   PARTICLE_DEPOSIT_FRAG,
   VOLUME_DIFFUSE_FRAG,
   VOLUME_RAYMARCH_FRAG,
+  AGENT_POINTS_VERT,
+  AGENT_POINTS_FRAG,
 } from './shaders.js';
 import { PRESETS, FOOD_LAYOUTS } from './presets.js';
 import { OrbitCamera } from './camera.js';
@@ -30,9 +32,10 @@ const ATLAS_LAYOUTS = {
 };
 
 export const QUALITY_TIERS_3D = {
-  mobile:  { gridSize: 64,  numAgents: 26000,  raySteps: 56,  fastSense: 1, maxCanvasDim: 760,  maxDpr: 1.25 },
-  desktop: { gridSize: 96,  numAgents: 72000,  raySteps: 96,  fastSense: 0, maxCanvasDim: 1280, maxDpr: 1.5  },
-  ultra:   { gridSize: 128, numAgents: 130000, raySteps: 120, fastSense: 0, maxCanvasDim: 1600, maxDpr: 2.0  },
+  lite:    { gridSize: 64,  numAgents: 50000,  raySteps: 44,  fastSense: 1, maxCanvasDim: 720,  maxDpr: 1.25 },
+  mobile:  { gridSize: 64,  numAgents: 100000, raySteps: 48,  fastSense: 1, maxCanvasDim: 760,  maxDpr: 1.25 },
+  desktop: { gridSize: 96,  numAgents: 100000, raySteps: 84,  fastSense: 0, maxCanvasDim: 1280, maxDpr: 1.5  },
+  ultra:   { gridSize: 128, numAgents: 150000, raySteps: 112, fastSense: 0, maxCanvasDim: 1600, maxDpr: 2.0  },
 };
 
 const FLOATS_PER_AGENT = 10; // pos(3) + vel(3) + meta(4)
@@ -204,10 +207,17 @@ export class Physarum3D {
     this.uRaymarch = this._getUniforms(this.raymarchProg, [
       'u_Volume', 'u_GridSize', 'u_Tiles', 'u_BoundaryMode',
       'u_Resolution', 'u_CamPos', 'u_CamBasis', 'u_FovTan', 'u_Time',
-      'u_RaySteps', 'u_Brightness', 'u_CutawayZ',
+      'u_RaySteps', 'u_Brightness', 'u_TrailAura', 'u_CutawayZ',
       'u_Palette', 'u_ShowBounds', 'u_TransparentBg', 'u_ShowFood',
       'u_NumFoodNodes', 'u_FoodNodes',
       'u_LightEnabled', 'u_LightPos', 'u_LightRadius',
+    ]);
+
+    this.agentProg = this._createProgram(AGENT_POINTS_VERT, AGENT_POINTS_FRAG, 'agentPoints');
+    this.uAgents = this._getUniforms(this.agentProg, [
+      'u_CamPos', 'u_CamBasis', 'u_FovTan', 'u_Aspect',
+      'u_CutawayZ', 'u_PointSize', 'u_AgentBrightness',
+      'u_NumSpecies', 'u_Palette',
     ]);
 
     this.emptyVAO = this.gl.createVertexArray();
@@ -495,6 +505,7 @@ export class Physarum3D {
     gl.uniform1f(this.uRaymarch.u_Time, this.totalTime);
     gl.uniform1i(this.uRaymarch.u_RaySteps, this.raySteps);
     gl.uniform1f(this.uRaymarch.u_Brightness, p.brightness);
+    gl.uniform1f(this.uRaymarch.u_TrailAura, p.trailAura);
     gl.uniform1f(this.uRaymarch.u_CutawayZ, p.cutawayZ);
     gl.uniform1i(this.uRaymarch.u_Palette, paletteId);
     gl.uniform1f(this.uRaymarch.u_ShowBounds, p.showBounds ? 1.0 : 0.0);
@@ -510,6 +521,28 @@ export class Physarum3D {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
+
+    // LAYER 2: ALL 100,000 Unique Living 3D Agents (Asymptotic Screen Blending)
+    if (p.agentBrightness > 0.005) {
+      const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFuncSeparate(gl.ONE_MINUS_DST_COLOR, gl.ONE, gl.ONE_MINUS_DST_ALPHA, gl.ONE);
+      gl.useProgram(this.agentProg);
+      gl.uniform3fv(this.uAgents.u_CamPos, this.camera.position);
+      gl.uniformMatrix3fv(this.uAgents.u_CamBasis, false, this.camera.basis);
+      gl.uniform1f(this.uAgents.u_FovTan, this.camera.fovTan);
+      gl.uniform1f(this.uAgents.u_Aspect, this.canvas.width / Math.max(1, this.canvas.height));
+      gl.uniform1f(this.uAgents.u_CutawayZ, p.cutawayZ);
+      gl.uniform1f(this.uAgents.u_PointSize, 2.35 * dpr);
+      gl.uniform1f(this.uAgents.u_AgentBrightness, p.agentBrightness * p.brightness);
+      gl.uniform1i(this.uAgents.u_NumSpecies, Math.round(p.numSpecies));
+      gl.uniform1i(this.uAgents.u_Palette, paletteId);
+      gl.bindVertexArray(this.agentVAOs[this._pingPong]);
+      gl.drawArrays(gl.POINTS, 0, this.numAgents);
+      gl.bindVertexArray(null);
+      gl.disable(gl.BLEND);
+    }
   }
 
   _loop(ts) {
@@ -655,7 +688,7 @@ export class Physarum3D {
     this._disposeVolumeBuffers();
     this._disposeAgentBuffers();
     if (this.emptyVAO) gl.deleteVertexArray(this.emptyVAO);
-    [this.updateProg, this.depositProg, this.diffuseProg, this.raymarchProg]
+    [this.updateProg, this.depositProg, this.diffuseProg, this.raymarchProg, this.agentProg]
       .forEach((pr) => pr && gl.deleteProgram(pr));
   }
 }

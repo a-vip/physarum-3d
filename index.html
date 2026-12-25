@@ -47,6 +47,13 @@
       <button id="btn-tool-done" class="tool-done-btn">Done</button>
     </div>
 
+    <!-- Recording Status Pill (visible only while recording video) -->
+    <div id="rec-pill" class="rec-pill hidden" role="status" aria-live="polite">
+      <span class="rec-dot" aria-hidden="true"></span>
+      <span id="rec-timer">REC 00:00</span>
+      <button id="btn-rec-stop" class="rec-stop-btn" type="button">Stop</button>
+    </div>
+
     <!-- Minimal Embed Corner Controls (?embed=1&controls=minimal) -->
     <div id="embed-controls" class="embed-controls hidden" aria-label="Embedded controls">
       <button id="embed-btn-play" class="chip-btn" title="Play / Pause">⏸</button>
@@ -60,7 +67,10 @@
       <div class="drawer-header">
         <div class="drawer-handle" aria-hidden="true"></div>
         <div class="drawer-title-row">
-          <h2 id="drawer-heading">Physarum 3D Controls</h2>
+          <div>
+            <h2 id="drawer-heading">Physarum 3D</h2>
+            <span id="drawer-sub" class="drawer-sub">100,000 unique agents</span>
+          </div>
           <button id="btn-drawer-close" class="close-btn" aria-label="Close controls">✕</button>
         </div>
       </div>
@@ -136,7 +146,7 @@
             <div class="control-row" style="margin-top:12px;">
               <label for="ctrl-palette">Palette</label>
               <select id="ctrl-palette" class="select-input">
-                <option value="0">Classic White (Klein)</option>
+                <option value="0">Classic White</option>
                 <option value="1">Steck Mode 😎 (Pale Yellow)</option>
                 <option value="2">Natural Plasmodium (Gold)</option>
                 <option value="3">Multi-Species RGB</option>
@@ -146,14 +156,22 @@
             <div class="control-row">
               <label for="ctrl-boundaryMode">3D Boundary</label>
               <select id="ctrl-boundaryMode" class="select-input">
-                <option value="0">3D Cube Bounce (Klein 3D)</option>
+                <option value="0">3D Cube Bounce</option>
                 <option value="1">3D Periodic Torus</option>
                 <option value="2">Bio-Dome Sphere</option>
               </select>
             </div>
             <div class="control-row">
-              <label for="ctrl-brightness">Brightness <span class="val" id="val-brightness">1.05</span></label>
-              <input type="range" id="ctrl-brightness" min="0.4" max="2.2" step="0.05" value="1.05" />
+              <label for="ctrl-agentBrightness">Agent Glow (100k Points) <span class="val" id="val-agentBrightness">0.28</span></label>
+              <input type="range" id="ctrl-agentBrightness" min="0" max="0.80" step="0.01" value="0.28" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-trailAura">Trail Aura <span class="val" id="val-trailAura">0.42</span></label>
+              <input type="range" id="ctrl-trailAura" min="0" max="1.20" step="0.02" value="0.42" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-brightness">Overall Brightness <span class="val" id="val-brightness">1.00</span></label>
+              <input type="range" id="ctrl-brightness" min="0.4" max="2.2" step="0.05" value="1.00" />
             </div>
             <div class="control-row">
               <label for="ctrl-cutawayZ">Z-Slice Cutaway <span class="val" id="val-cutawayZ">1.00</span></label>
@@ -247,14 +265,16 @@
             <div class="control-row">
               <label for="ctrl-quality">Performance Tier</label>
               <select id="ctrl-quality" class="select-input">
-                <option value="auto">Auto (Recommended)</option>
-                <option value="mobile">Mobile / Fast (64³ / 640×512)</option>
-                <option value="desktop">Desktop Balanced (96³ / 1000×800)</option>
-                <option value="ultra">Ultra (128³)</option>
+                <option value="auto">Auto (100k agents)</option>
+                <option value="lite">Mobile Lite (50k / 64³)</option>
+                <option value="mobile">Mobile (100k / 64³)</option>
+                <option value="desktop">Desktop (100k / 96³)</option>
+                <option value="ultra">Ultra (150k / 128³)</option>
               </select>
             </div>
             <div class="action-strip wrap">
               <button id="btn-snap-png" class="chip-action">📷 Save PNG</button>
+              <button id="btn-record-video" class="chip-action">🎥 Record Video</button>
               <button id="btn-science" class="chip-action">📚 Science</button>
               <button id="btn-embed" class="chip-action">&lt;/&gt; Embed</button>
             </div>
@@ -301,8 +321,8 @@
           <div class="embed-options">
             <label>Mode
               <select id="embed-opt-mode" class="select-input">
-                <option value="3d">3D (Depth-Cued MIP)</option>
-                <option value="2d">2D Original (1:1 Klein)</option>
+                <option value="3d">Physarum 3D (100k agents)</option>
+                <option value="2d">Physarum 2D (100k agents)</option>
               </select>
             </label>
             <label>Preset (3D)

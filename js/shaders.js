@@ -304,9 +304,14 @@ void main() {
     }
   }
 
+  // Store local trail density at newPos in meta.z so agents flowing inside
+  // reinforced veins glow brightly while exploratory scouts sparkle delicately.
+  vec4 localTex = sampleVolumeTrilinear(u_Volume, wrapOrClamp(newPos), u_GridSize, u_Tiles);
+  float localDens = max(localTex.r, max(localTex.g, localTex.b));
+
   v_Position = newPos;
   v_Velocity = normalize(dir);
-  v_Meta = vec4(meta.x, meta.y, clamp(0.55 + 0.45 * wave, 0.1, 1.0), meta.w);
+  v_Meta = vec4(meta.x, meta.y, clamp(localDens, 0.0, 1.0), meta.w);
 }
 `;
 
@@ -485,6 +490,7 @@ uniform float u_Time;
 
 uniform int u_RaySteps;
 uniform float u_Brightness;
+uniform float u_TrailAura;
 uniform float u_CutawayZ;
 uniform int u_Palette;       // 0: Classic White, 1: Steck Mode, 2: Plasmodium Gold, 3: Multi-Species, 4: Cosmic
 uniform float u_ShowBounds;
@@ -635,10 +641,10 @@ void main() {
     }
 
     vec3 mipCol = mapPalette(mipRgb, mipVal, mipDepth) * smoothstep(0.02, 0.90, mipVal);
-    vec3 volCol = clamp((mipCol * 0.78 + occCol * 0.36) * u_Brightness, 0.0, 1.0);
+    vec3 volCol = clamp((mipCol * 0.78 + occCol * 0.36) * u_Brightness * u_TrailAura, 0.0, 1.0);
     finalCol = max(finalCol, volCol);
     finalCol += vec3(0.65, 0.72, 0.85) * max(wireFront, wireBack);
-    finalAlpha = max(finalAlpha, max(smoothstep(0.02, 0.85, mipVal), 1.0 - trans));
+    finalAlpha = max(finalAlpha, max(smoothstep(0.02, 0.85, mipVal) * u_TrailAura, (1.0 - trans) * u_TrailAura));
     finalAlpha = max(finalAlpha, max(wireFront, wireBack));
   }
 
@@ -680,5 +686,97 @@ void main() {
   } else {
     o_Color = vec4(clamp(finalCol, 0.0, 1.0), 1.0);
   }
+}
+`;
+
+/**
+ * LAYER 2: ALL 100,000 UNIQUE 3D AGENTS (Asymptotic Screen-Blended Circular Points)
+ * Crisp moving pinpoints that coalesce naturally into luminous cores without whiteout blowout.
+ */
+export const AGENT_POINTS_VERT = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+
+layout(location = 0) in vec3 i_Position;
+layout(location = 1) in vec3 i_Velocity;
+layout(location = 2) in vec4 i_Meta;
+
+uniform vec3 u_CamPos;
+uniform mat3 u_CamBasis;
+uniform float u_FovTan;
+uniform float u_Aspect;
+uniform float u_CutawayZ;
+uniform float u_PointSize;
+uniform float u_AgentBrightness;
+uniform int u_NumSpecies;
+uniform int u_Palette;
+
+out vec3 v_Col;
+out float v_Alpha;
+
+void main() {
+  if (i_Position.z > u_CutawayZ + 0.01) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    v_Col = vec3(0.0);
+    v_Alpha = 0.0;
+    return;
+  }
+
+  vec3 wp = i_Position - 0.5;
+  vec3 rel = wp - u_CamPos;
+  float vx = dot(rel, u_CamBasis[0]);
+  float vy = dot(rel, u_CamBasis[1]);
+  float vz = dot(rel, u_CamBasis[2]);
+
+  if (vz <= 0.05) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    v_Col = vec3(0.0);
+    v_Alpha = 0.0;
+    return;
+  }
+
+  vec2 ndc = vec2(vx / (vz * u_FovTan * u_Aspect), vy / (vz * u_FovTan));
+  gl_Position = vec4(ndc, clamp((vz - 0.1) / 5.0, -1.0, 1.0), 1.0);
+  gl_PointSize = clamp(u_PointSize / max(0.35, vz), 1.0, 2.5);
+
+  float dens = i_Meta.z;
+  float depthCue = mix(1.0, 0.24, clamp((vz - 0.85) / 1.8, 0.0, 1.0));
+  float veinWeight = 0.35 + 0.65 * smoothstep(0.04, 0.72, dens);
+
+  vec3 col;
+  if (u_Palette == 0) {
+    col = vec3(1.0);
+  } else if (u_Palette == 1) {
+    col = vec3(1.0, 1.0, 0.5);
+  } else if (u_Palette == 2) {
+    col = mix(vec3(0.95, 0.50, 0.06), vec3(1.0, 0.94, 0.38), smoothstep(0.08, 0.72, dens));
+    col = mix(col, vec3(1.0, 0.99, 0.86), smoothstep(0.72, 0.96, dens));
+  } else if (u_Palette == 3 && u_NumSpecies >= 2) {
+    float s = i_Meta.x;
+    col = (s < 0.5) ? vec3(0.16, 0.92, 1.0)
+        : (s < 1.5) ? vec3(1.0, 0.28, 0.68)
+        : vec3(1.0, 0.86, 0.24);
+  } else {
+    col = mix(vec3(0.42, 0.22, 0.98), vec3(0.28, 0.92, 1.0), smoothstep(0.06, 0.72, dens));
+    col = mix(col, vec3(0.96, 0.99, 1.0), smoothstep(0.72, 0.98, dens));
+  }
+
+  v_Col = col;
+  v_Alpha = clamp(u_AgentBrightness * veinWeight * depthCue, 0.0, 0.95);
+}
+`;
+
+export const AGENT_POINTS_FRAG = /* glsl */ `#version 300 es
+precision highp float;
+in vec3 v_Col;
+in float v_Alpha;
+out vec4 o_Color;
+void main() {
+  float mask = smoothstep(0.5, 0.14, length(gl_PointCoord - 0.5));
+  float a = v_Alpha * mask;
+  if (a <= 0.002) discard;
+  o_Color = vec4(v_Col * a, a);
 }
 `;

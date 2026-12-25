@@ -16,7 +16,8 @@ export const KLEIN_DEFAULTS = {
 };
 
 const QUALITY_TIERS_2D = {
-  mobile:  { width: 640,  height: 512, agents: 42000,  sensorStep: 2, maxDpr: 1.5 },
+  lite:    { width: 640,  height: 512, agents: 42000,  sensorStep: 2, maxDpr: 1.25 },
+  mobile:  { width: 640,  height: 512, agents: 65000,  sensorStep: 2, maxDpr: 1.5 },
   desktop: { width: 1000, height: 800, agents: 100000, sensorStep: 1, maxDpr: 2.0 },
   ultra:   { width: 1000, height: 800, agents: 100000, sensorStep: 1, maxDpr: 2.0 },
 };

@@ -27,8 +27,113 @@ const fallback = document.getElementById('webgl-fallback');
 const telemetryEl = document.getElementById('telemetry');
 const drawer = document.getElementById('control-drawer');
 const drawerHeading = document.getElementById('drawer-heading');
+const drawerSub = document.getElementById('drawer-sub');
 const activeToolPill = document.getElementById('active-tool-pill');
 const activeToolText = document.getElementById('active-tool-text');
+const recPill = document.getElementById('rec-pill');
+const recTimerEl = document.getElementById('rec-timer');
+const recordBtn = document.getElementById('btn-record-video');
+
+// Video Recording State (MediaRecorder + canvas.captureStream)
+let mediaRecorder = null;
+let recordedChunks = [];
+let recordStream = null;
+let recordInterval = 0;
+let recordStartTs = 0;
+let recordExt = 'webm';
+
+function pickSupportedMime() {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidates = [
+    { mime: 'video/webm;codecs=vp9', ext: 'webm' },
+    { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+    { mime: 'video/webm', ext: 'webm' },
+    { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
+    { mime: 'video/mp4', ext: 'mp4' },
+  ];
+  for (const c of candidates) {
+    if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(c.mime)) {
+      return c;
+    }
+  }
+  return { mime: '', ext: 'webm' };
+}
+
+function formatRecTime(ms) {
+  const s = Math.floor(ms / 1000);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+function stopRecording() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+  if (recordInterval) {
+    clearInterval(recordInterval);
+    recordInterval = 0;
+  }
+  recPill.classList.add('hidden');
+  recordBtn.classList.remove('recording');
+  recordBtn.textContent = '🎥 Record Video';
+}
+
+function startRecording() {
+  if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+    recordBtn.textContent = 'Video N/A';
+    recordBtn.disabled = true;
+    return;
+  }
+  const choice = pickSupportedMime();
+  if (!choice) {
+    recordBtn.textContent = 'Video N/A';
+    recordBtn.disabled = true;
+    return;
+  }
+  recordExt = choice.ext;
+  const fps = detectMobile() ? 30 : 60;
+  recordStream = canvas.captureStream(fps);
+  recordedChunks = [];
+  try {
+    mediaRecorder = choice.mime
+      ? new MediaRecorder(recordStream, { mimeType: choice.mime, videoBitsPerSecond: 6_000_000 })
+      : new MediaRecorder(recordStream);
+  } catch {
+    mediaRecorder = new MediaRecorder(recordStream);
+  }
+  mediaRecorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+  };
+  mediaRecorder.onstop = () => {
+    const type = choice.mime || 'video/webm';
+    const blob = new Blob(recordedChunks, { type });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `physarum-${activeMode}-${Date.now()}.${recordExt}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    recordStream?.getTracks().forEach((t) => t.stop());
+    recordStream = null;
+    mediaRecorder = null;
+    recordedChunks = [];
+  };
+  mediaRecorder.start(250);
+  recordStartTs = Date.now();
+  recTimerEl.textContent = 'REC 00:00';
+  recPill.classList.remove('hidden');
+  recordBtn.classList.add('recording');
+  recordBtn.textContent = '⏹ Stop Video';
+  recordInterval = setInterval(() => {
+    recTimerEl.textContent = `REC ${formatRecTime(Date.now() - recordStartTs)}`;
+  }, 500);
+}
+
+function toggleRecording() {
+  if (mediaRecorder && mediaRecorder.state === 'recording') stopRecording();
+  else startRecording();
+}
 
 let activeMode = initialMode;
 let currentQuality = qualityParam;
@@ -68,6 +173,7 @@ function setPointerMode(mode) {
 }
 
 function mountEngine(mode) {
+  if (mediaRecorder && mediaRecorder.state === 'recording') stopRecording();
   if (sim) {
     sim.dispose();
     sim = null;
@@ -80,7 +186,7 @@ function mountEngine(mode) {
   document.getElementById('switch-2d').setAttribute('aria-checked', String(mode === '2d'));
   document.getElementById('switch-3d').classList.toggle('active', mode === '3d');
   document.getElementById('switch-3d').setAttribute('aria-checked', String(mode === '3d'));
-  drawerHeading.textContent = mode === '2d' ? 'Physarum 2D (Klein 1:1)' : 'Physarum 3D Controls';
+  drawerHeading.textContent = mode === '2d' ? 'Physarum 2D' : 'Physarum 3D';
   document.getElementById('embed-btn-mode').textContent = mode.toUpperCase();
 
   const freshCanvas = recreateCanvas();
@@ -91,9 +197,11 @@ function mountEngine(mode) {
       quality: currentQuality,
       params: readKlein2DParams(),
       onStats: (st) => {
-        telemetryEl.textContent = `${st.fps} FPS · ${Math.round(st.agents / 1000)}k`;
+        telemetryEl.textContent = `${st.fps} FPS · ${Math.round(st.agents / 1000)}k agents`;
+        drawerSub.textContent = `${st.agents.toLocaleString()} unique agents`;
       },
     });
+    drawerSub.textContent = `${sim.numAgents.toLocaleString()} unique agents`;
   } else {
     sim = new Physarum3D(freshCanvas, {
       preset: presetParam && PRESETS[presetParam] ? presetParam : 'klein3d',
@@ -104,9 +212,11 @@ function mountEngine(mode) {
       numAgents: qs.get('agents') ? Number(qs.get('agents')) : undefined,
       transparentBg,
       onStats: (st) => {
-        telemetryEl.textContent = `${st.fps} FPS · ${st.gridSize}³`;
+        telemetryEl.textContent = `${st.fps} FPS · ${Math.round(st.agents / 1000)}k · ${st.gridSize}³`;
+        drawerSub.textContent = `${st.agents.toLocaleString()} unique agents`;
       },
     });
+    drawerSub.textContent = `${sim.numAgents.toLocaleString()} unique agents`;
     sync3DControlsFromSim();
   }
 
@@ -194,6 +304,8 @@ const SLIDERS_3D = [
   { id: 'moveSpeed', fmt: (v) => v.toFixed(2) },
   { id: 'diffuseRate', fmt: (v) => v.toFixed(1) },
   { id: 'decayRate', fmt: (v) => v.toFixed(2) },
+  { id: 'agentBrightness', fmt: (v) => v.toFixed(2) },
+  { id: 'trailAura', fmt: (v) => v.toFixed(2) },
   { id: 'brightness', fmt: (v) => v.toFixed(2) },
   { id: 'cutawayZ', fmt: (v) => v.toFixed(2) },
   { id: 'foodAttraction', fmt: (v) => v.toFixed(2) },
@@ -285,6 +397,7 @@ document.getElementById('ctrl-quality').value = currentQuality;
 document.getElementById('ctrl-quality').addEventListener('change', (e) => {
   currentQuality = e.target.value;
   sim?.setQuality(currentQuality);
+  if (sim) drawerSub.textContent = `${sim.numAgents.toLocaleString()} unique agents`;
 });
 
 // Biology pointer tools
@@ -332,6 +445,8 @@ document.getElementById('btn-snap-png').addEventListener('click', () => {
   a.download = `physarum-${activeMode}-${Date.now()}.png`;
   a.click();
 });
+recordBtn.addEventListener('click', toggleRecording);
+document.getElementById('btn-rec-stop').addEventListener('click', stopRecording);
 
 // Embed Corner Controls
 document.getElementById('embed-btn-play').addEventListener('click', () => { sim?.togglePlay(); syncPlayState(); });
