@@ -15,7 +15,7 @@ export class OrbitCamera {
     this.tDistance = this.distance;
     this.tTarget = [0, 0, 0];
 
-    this.minDistance = 0.85;
+    this.minDistance = 0.15;
     this.maxDistance = 4.2;
     this.fovDeg = 42;
     this.fovTan = Math.tan((this.fovDeg * Math.PI) / 360);
@@ -27,6 +27,33 @@ export class OrbitCamera {
     this.position = new Float32Array(3);
     this.basis = new Float32Array(9); // columns: right, up, forward
     this._updateBasis();
+  }
+
+  setFov(deg) {
+    this.fovDeg = clamp(Number(deg) || 42, 24, 90);
+    this.fovTan = Math.tan((this.fovDeg * Math.PI) / 360);
+  }
+
+  setView(viewName) {
+    if (viewName === 'inside') {
+      this.tTheta = 0.45;
+      this.tPhi = 0.18;
+      this.tDistance = 0.36;
+    } else if (viewName === 'front') {
+      this.tTheta = 0.0;
+      this.tPhi = 0.0;
+      this.tDistance = 1.72;
+    } else if (viewName === 'top') {
+      this.tTheta = 0.0;
+      this.tPhi = 1.44;
+      this.tDistance = 1.82;
+    } else {
+      // 'iso'
+      this.tTheta = 0.68;
+      this.tPhi = 0.42;
+      this.tDistance = 1.92;
+    }
+    this.tTarget = [0, 0, 0];
   }
 
   reset(presetBoundaryMode = 2) {

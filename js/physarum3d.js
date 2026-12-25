@@ -186,7 +186,7 @@ export class Physarum3D {
       'u_Volume', 'u_GridSize', 'u_Tiles',
       'u_TimeDelta', 'u_TotalTime', 'u_MoveSpeed',
       'u_SensorOffsetDst', 'u_SensorSize', 'u_SensorAngleRad',
-      'u_TurnAngleRad', 'u_SteerRandomness', 'u_Divergence', 'u_FastSense',
+      'u_TurnAngleRad', 'u_SteerRandomness', 'u_Divergence', 'u_ScatterFlux', 'u_FastSense',
       'u_BoundaryMode', 'u_NumSpecies', 'u_CrossSpeciesWeight', 'u_Chemorepulsion',
       'u_FoodAttraction', 'u_OscillationAmp', 'u_OscillationFreq',
       'u_LightEnabled', 'u_LightPos', 'u_LightRadius', 'u_LightStrength',
@@ -216,7 +216,7 @@ export class Physarum3D {
     this.agentProg = this._createProgram(AGENT_POINTS_VERT, AGENT_POINTS_FRAG, 'agentPoints');
     this.uAgents = this._getUniforms(this.agentProg, [
       'u_CamPos', 'u_CamBasis', 'u_FovTan', 'u_Aspect',
-      'u_CutawayZ', 'u_PointSize', 'u_AgentBrightness',
+      'u_CutawayZ', 'u_PointSize', 'u_AgentBrightness', 'u_DepthCue',
       'u_NumSpecies', 'u_Palette',
     ]);
 
@@ -405,6 +405,7 @@ export class Physarum3D {
     gl.uniform1f(this.uUpdate.u_TurnAngleRad, p.turnAngleRad);
     gl.uniform1f(this.uUpdate.u_SteerRandomness, p.steerRandomness);
     gl.uniform1f(this.uUpdate.u_Divergence, p.divergence ?? 0.025);
+    gl.uniform1f(this.uUpdate.u_ScatterFlux, p.scatterFlux ?? 0.85);
     gl.uniform1f(this.uUpdate.u_FastSense, this.fastSense ? 1.0 : 0.0);
     gl.uniform1i(this.uUpdate.u_BoundaryMode, Math.round(p.boundaryMode));
     gl.uniform1i(this.uUpdate.u_NumSpecies, Math.round(p.numSpecies));
@@ -540,8 +541,9 @@ export class Physarum3D {
       gl.uniform1f(this.uAgents.u_FovTan, this.camera.fovTan);
       gl.uniform1f(this.uAgents.u_Aspect, this.canvas.width / Math.max(1, this.canvas.height));
       gl.uniform1f(this.uAgents.u_CutawayZ, p.cutawayZ);
-      gl.uniform1f(this.uAgents.u_PointSize, 1.65 * dpr);
+      gl.uniform1f(this.uAgents.u_PointSize, (p.pointSize ?? 1.65) * dpr);
       gl.uniform1f(this.uAgents.u_AgentBrightness, p.agentBrightness * p.brightness);
+      gl.uniform1f(this.uAgents.u_DepthCue, p.depthCue ?? 0.78);
       gl.uniform1i(this.uAgents.u_NumSpecies, Math.round(p.numSpecies));
       gl.uniform1i(this.uAgents.u_Palette, paletteId);
       gl.bindVertexArray(this.agentVAOs[this._pingPong]);
@@ -638,7 +640,9 @@ export class Physarum3D {
     if (!(key in this.params)) return;
     const prev = this.params[key];
     this.params[key] = value;
-    if (key === 'numSpecies' && Math.round(prev) !== Math.round(value)) {
+    if (key === 'cameraFov') {
+      this.camera.setFov(value);
+    } else if (key === 'numSpecies' && Math.round(prev) !== Math.round(value)) {
       this.reset();
     } else if (key === 'boundaryMode' && Math.round(prev) !== Math.round(value)) {
       this.camera.reset(value);

@@ -96,6 +96,7 @@ uniform float u_SensorAngleRad;
 uniform float u_TurnAngleRad;
 uniform float u_SteerRandomness;
 uniform float u_Divergence;
+uniform float u_ScatterFlux;
 uniform float u_FastSense;
 
 uniform int u_BoundaryMode;         // 0: cube bounce, 1: torus wrap, 2: bio-dome sphere
@@ -224,6 +225,8 @@ void main() {
   float rand3 = scaleToRange01(seed3);
   uint seed4 = hash(seed3 + 47u);
   float rand4 = scaleToRange01(seed4);
+  uint seed5 = hash(seed4 + 61u);
+  float rand5 = scaleToRange01(seed5);
 
   // Persistent per-agent biological heterogeneity (unique speed & sensory reach)
   float traitA = meta.w;
@@ -250,7 +253,7 @@ void main() {
   float turnScale = mix(0.30, 1.0, rand1);
   float turnAngle = clamp(turnScale * u_TurnAngleRad, 0.0, 1.5707);
 
-  // Jeff Jones (2010) pCD + MCPM stochastic steering (SE = 1.6)
+  // Jeff Jones (2010) pCD + MCPM + exact 2D-analog Ballistic Lock-and-Scatter
   if (rand4 < u_Divergence) {
     // Spontaneous exploratory divergence: break away from neighbors to sprout new tendrils
     float divAngle = (rand3 - 0.5) * 2.0 * u_TurnAngleRad * 1.35;
@@ -263,19 +266,30 @@ void main() {
     float signDir = (rand3 < 0.5) ? -1.0 : 1.0;
     dir = rotateTowards(dir, tanVec, signDir * turnAngle);
   } else if (wR > wL) {
-    // MCPM sampling exponent SE = 1.6 governs probabilistic turn acceptance
-    float pr = pow(max(0.0, wR) + 0.015, 1.6);
-    float pf = pow(max(0.0, wF) + 0.015, 1.6);
-    float pAcc = pr / (pr + pf);
-    if (rand4 < max(0.28, pAcc)) {
-      dir = rotateTowards(dir, tanVec, turnAngle);
+    if (rand5 < u_ScatterFlux) {
+      // Exact 2D-analog unclamped Lock-and-Scatter (66.29 rad wraps smoothly mod 2pi!)
+      float scatterAngle = -rand1 * 66.29;
+      dir = rotateTowards(dir, tanVec, scatterAngle);
+    } else {
+      // MCPM sampling exponent SE = 1.6 governs probabilistic smooth turn acceptance
+      float pr = pow(max(0.0, wR) + 0.015, 1.6);
+      float pf = pow(max(0.0, wF) + 0.015, 1.6);
+      float pAcc = pr / (pr + pf);
+      if (rand4 < max(0.28, pAcc)) {
+        dir = rotateTowards(dir, tanVec, turnAngle);
+      }
     }
   } else if (wL > wR) {
-    float pl = pow(max(0.0, wL) + 0.015, 1.6);
-    float pf = pow(max(0.0, wF) + 0.015, 1.6);
-    float pAcc = pl / (pl + pf);
-    if (rand4 < max(0.28, pAcc)) {
-      dir = rotateTowards(dir, tanVec, -turnAngle);
+    if (rand5 < u_ScatterFlux) {
+      float scatterAngle = rand1 * 66.29;
+      dir = rotateTowards(dir, tanVec, scatterAngle);
+    } else {
+      float pl = pow(max(0.0, wL) + 0.015, 1.6);
+      float pf = pow(max(0.0, wF) + 0.015, 1.6);
+      float pAcc = pl / (pl + pf);
+      if (rand4 < max(0.28, pAcc)) {
+        dir = rotateTowards(dir, tanVec, -turnAngle);
+      }
     }
   }
 
@@ -564,10 +578,22 @@ vec3 mapPalette(vec3 rgb, float val, float depth) {
     float tot = max(0.001, rgb.r + rgb.g + rgb.b);
     return (rgb.r * vec3(0.14, 0.92, 1.0) + rgb.g * vec3(1.0, 0.26, 0.66) + rgb.b * vec3(1.0, 0.84, 0.20)) / tot;
   }
-  // Cosmic Filament (Indigo -> Violet -> Cyan -> White)
+  if (u_Palette == 4) {
+    // Cosmic Filament (Indigo -> Violet -> Cyan -> White)
+    float t = clamp(val, 0.0, 1.0);
+    vec3 c = mix(vec3(0.36, 0.18, 0.95), vec3(0.26, 0.90, 1.0), smoothstep(0.08, 0.72, t));
+    return mix(c, vec3(0.95, 0.99, 1.0), smoothstep(0.72, 0.96, t));
+  }
+  if (u_Palette == 5) {
+    // Bioluminescent Teal (deep emerald -> electric aqua -> white)
+    float t = clamp(val, 0.0, 1.0);
+    vec3 c = mix(vec3(0.02, 0.36, 0.32), vec3(0.10, 0.95, 0.85), smoothstep(0.08, 0.72, t));
+    return mix(c, vec3(0.90, 1.0, 0.98), smoothstep(0.72, 0.96, t));
+  }
+  // Thermal Infrared (deep crimson -> fiery orange -> incandescent gold-white)
   float t = clamp(val, 0.0, 1.0);
-  vec3 c = mix(vec3(0.36, 0.18, 0.95), vec3(0.26, 0.90, 1.0), smoothstep(0.08, 0.72, t));
-  return mix(c, vec3(0.95, 0.99, 1.0), smoothstep(0.72, 0.96, t));
+  vec3 c = mix(vec3(0.55, 0.05, 0.08), vec3(1.0, 0.42, 0.06), smoothstep(0.08, 0.65, t));
+  return mix(c, vec3(1.0, 0.96, 0.72), smoothstep(0.68, 0.96, t));
 }
 
 float drawBoxWire(vec3 p, float thickness) {
@@ -724,6 +750,7 @@ uniform float u_Aspect;
 uniform float u_CutawayZ;
 uniform float u_PointSize;
 uniform float u_AgentBrightness;
+uniform float u_DepthCue;
 uniform int u_NumSpecies;
 uniform int u_Palette;
 
@@ -755,11 +782,11 @@ void main() {
 
   vec2 ndc = vec2(vx / (vz * u_FovTan * u_Aspect), vy / (vz * u_FovTan));
   gl_Position = vec4(ndc, clamp((vz - 0.1) / 5.0, -1.0, 1.0), 1.0);
-  gl_PointSize = clamp(u_PointSize / max(0.45, vz), 1.0, 2.2);
+  gl_PointSize = clamp(u_PointSize / max(0.45, vz), 1.0, 3.2);
 
   float dens = i_Meta.z;
-  float depthCue = mix(1.0, 0.22, clamp((vz - 0.85) / 1.85, 0.0, 1.0));
-  float veinWeight = 0.52 + 0.48 * smoothstep(0.08, 0.78, dens);
+  float depthCue = mix(1.0, mix(1.0, 0.16, clamp(u_DepthCue, 0.0, 1.0)), clamp((vz - 0.85) / 1.85, 0.0, 1.0));
+  float veinWeight = 0.45 + 0.55 * smoothstep(0.08, 0.76, dens);
 
   vec3 col;
   if (u_Palette == 0) {
@@ -774,9 +801,17 @@ void main() {
     col = (s < 0.5) ? vec3(0.16, 0.92, 1.0)
         : (s < 1.5) ? vec3(1.0, 0.28, 0.68)
         : vec3(1.0, 0.86, 0.24);
-  } else {
+  } else if (u_Palette == 4) {
     col = mix(vec3(0.42, 0.22, 0.98), vec3(0.28, 0.92, 1.0), smoothstep(0.06, 0.72, dens));
     col = mix(col, vec3(0.96, 0.99, 1.0), smoothstep(0.72, 0.98, dens));
+  } else if (u_Palette == 5) {
+    // Bioluminescent Teal
+    col = mix(vec3(0.06, 0.58, 0.52), vec3(0.14, 0.98, 0.88), smoothstep(0.06, 0.72, dens));
+    col = mix(col, vec3(0.92, 1.0, 0.98), smoothstep(0.72, 0.98, dens));
+  } else {
+    // Thermal Infrared
+    col = mix(vec3(0.85, 0.14, 0.10), vec3(1.0, 0.52, 0.08), smoothstep(0.06, 0.68, dens));
+    col = mix(col, vec3(1.0, 0.96, 0.72), smoothstep(0.68, 0.98, dens));
   }
 
   v_Col = col;

@@ -302,10 +302,14 @@ const SLIDERS_3D = [
   { id: 'sensorAngleRad', fmt: (v) => `${v.toFixed(2)} rad` },
   { id: 'turnAngleRad', fmt: (v) => `${v.toFixed(2)} rad` },
   { id: 'divergence', fmt: (v) => v.toFixed(3) },
+  { id: 'scatterFlux', fmt: (v) => v.toFixed(2) },
   { id: 'moveSpeed', fmt: (v) => v.toFixed(2) },
   { id: 'diffuseRate', fmt: (v) => v.toFixed(1) },
   { id: 'decayRate', fmt: (v) => v.toFixed(2) },
   { id: 'agentBrightness', fmt: (v) => v.toFixed(2) },
+  { id: 'pointSize', fmt: (v) => v.toFixed(2) },
+  { id: 'depthCue', fmt: (v) => v.toFixed(2) },
+  { id: 'cameraFov', fmt: (v) => `${Math.round(v)}°` },
   { id: 'trailAura', fmt: (v) => v.toFixed(2) },
   { id: 'brightness', fmt: (v) => v.toFixed(2) },
   { id: 'cutawayZ', fmt: (v) => v.toFixed(2) },
@@ -455,6 +459,11 @@ document.getElementById('btn-manual-update').addEventListener('click', () => { s
 document.getElementById('btn-reset').addEventListener('click', () => sim?.reset());
 document.getElementById('btn-reset-cam').addEventListener('click', () => {
   if (activeMode === '3d' && sim) sim.camera.reset(sim.params.boundaryMode);
+});
+document.querySelectorAll('[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (activeMode === '3d' && sim) sim.camera.setView(btn.dataset.view);
+  });
 });
 document.getElementById('btn-drawer-toggle').addEventListener('click', () => setDrawerOpen(!drawerOpen));
 document.getElementById('btn-drawer-close').addEventListener('click', () => setDrawerOpen(false));

@@ -133,6 +133,10 @@
             <input type="range" id="ctrl-divergence" min="0" max="0.12" step="0.001" value="0.025" />
           </div>
           <div class="control-row">
+            <label for="ctrl-scatterFlux">Lock-and-Scatter <span class="val" id="val-scatterFlux">0.85</span></label>
+            <input type="range" id="ctrl-scatterFlux" min="0" max="1" step="0.01" value="0.85" />
+          </div>
+          <div class="control-row">
             <label class="toggle-row">
               <span>Steck Mode 😎</span>
               <input type="checkbox" id="ctrl-steckMode" />
@@ -155,6 +159,8 @@
                 <option value="2">Natural Plasmodium (Gold)</option>
                 <option value="3">Multi-Species RGB</option>
                 <option value="4">Cosmic Filament</option>
+                <option value="5">Bioluminescent Teal</option>
+                <option value="6">Thermal Infrared</option>
               </select>
             </div>
             <div class="control-row">
@@ -166,12 +172,24 @@
               </select>
             </div>
             <div class="control-row">
-              <label for="ctrl-agentBrightness">Agent Glow <span class="val" id="val-agentBrightness">0.36</span></label>
-              <input type="range" id="ctrl-agentBrightness" min="0" max="0.85" step="0.01" value="0.36" />
+              <label for="ctrl-agentBrightness">Agent Glow <span class="val" id="val-agentBrightness">0.85</span></label>
+              <input type="range" id="ctrl-agentBrightness" min="0" max="0.85" step="0.01" value="0.85" />
             </div>
             <div class="control-row">
-              <label for="ctrl-trailAura">Trail Aura <span class="val" id="val-trailAura">0.34</span></label>
-              <input type="range" id="ctrl-trailAura" min="0" max="1.20" step="0.02" value="0.34" />
+              <label for="ctrl-pointSize">Point Size <span class="val" id="val-pointSize">1.65</span></label>
+              <input type="range" id="ctrl-pointSize" min="0.8" max="3.2" step="0.05" value="1.65" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-depthCue">3D Depth Cue <span class="val" id="val-depthCue">0.78</span></label>
+              <input type="range" id="ctrl-depthCue" min="0" max="1" step="0.02" value="0.78" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-cameraFov">Camera FOV <span class="val" id="val-cameraFov">42°</span></label>
+              <input type="range" id="ctrl-cameraFov" min="28" max="85" step="1" value="42" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-trailAura">Trail Aura <span class="val" id="val-trailAura">0.30</span></label>
+              <input type="range" id="ctrl-trailAura" min="0" max="1.20" step="0.02" value="0.30" />
             </div>
             <div class="control-row">
               <label for="ctrl-brightness">Overall Brightness <span class="val" id="val-brightness">1.00</span></label>
@@ -206,6 +224,12 @@
                 <input type="checkbox" id="ctrl-autoRotate" checked />
                 <span class="switch"></span>
               </label>
+            </div>
+            <div class="action-strip wrap" style="margin-top:4px;margin-bottom:8px;">
+              <button data-view="iso" class="chip-action">Iso 3D</button>
+              <button data-view="inside" class="chip-action">Inside Core</button>
+              <button data-view="front" class="chip-action">Front</button>
+              <button data-view="top" class="chip-action">Top</button>
             </div>
             <button id="btn-reset-cam" class="action-btn full">Reset Camera Angle</button>
           </div>
