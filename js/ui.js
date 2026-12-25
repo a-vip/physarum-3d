@@ -1,12 +1,8 @@
 /**
- * Unified UI Controller for BOTH:
- *   - 2D Original: Exact 1-to-1 copy of MaximilianKlein/physarum (Physarum2D)
- *   - 3D Volumetric & Filament: Direct 3D lift with razor-sharp instanced streaks (Physarum3D)
- *
- * Cleanly swaps engines on a fresh canvas clone so WebGL2 state never leaks between modes.
+ * Minimal, Zero-Cutoff UI Controller for Physarum 2D (exact 1:1 Klein) & Physarum 3D (Depth-Cued MIP).
  */
-import { Physarum2D, KLEIN_DEFAULTS } from './physarum2d.js';
-import { Physarum3D, isMobileDevice } from './physarum3d.js';
+import { Physarum2D, detectMobile } from './physarum2d.js';
+import { Physarum3D } from './physarum3d.js';
 import { PRESETS, PRESET_LIST, SCIENCE_REFERENCES } from './presets.js';
 
 const HOSTED_DEFAULT = 'https://a-vip.github.io/physarum-3d/';
@@ -18,8 +14,7 @@ const initialMode = qs.get('mode') === '2d' ? '2d' : '3d';
 const presetParam = qs.get('preset');
 const themeParam = qs.get('theme');
 const autoRotateParam = qs.get('autorotate');
-const agentsParam = qs.get('agents');
-const resParam = qs.get('res');
+const qualityParam = qs.get('quality') || 'auto';
 const transparentBg = qs.get('bg') === 'transparent';
 
 if (transparentBg) document.body.classList.add('transparent-bg');
@@ -28,15 +23,15 @@ if (isEmbed) {
   document.body.classList.add(`embed-controls-${controlsParam === 'full' ? 'full' : controlsParam === '0' ? '0' : 'minimal'}`);
 }
 
-const appEl = document.getElementById('app');
 const fallback = document.getElementById('webgl-fallback');
 const telemetryEl = document.getElementById('telemetry');
 const drawer = document.getElementById('control-drawer');
-const hintToast = document.getElementById('hint-toast');
-const brandDim = document.getElementById('brand-dim');
 const drawerHeading = document.getElementById('drawer-heading');
+const activeToolPill = document.getElementById('active-tool-pill');
+const activeToolText = document.getElementById('active-tool-text');
 
 let activeMode = initialMode;
+let currentQuality = qualityParam;
 let sim = null;
 let canvas = document.getElementById('sim-canvas');
 let pointerMode = 'orbit';
@@ -56,20 +51,36 @@ function recreateCanvas() {
   return next;
 }
 
+function setPointerMode(mode) {
+  pointerMode = mode;
+  canvas.classList.toggle('mode-food', mode === 'food');
+  canvas.classList.toggle('mode-light', mode === 'light');
+  if (mode === 'orbit') {
+    activeToolPill.classList.add('hidden');
+  } else {
+    activeToolText.textContent = mode === 'food' ? 'Tap canvas to place 3D food' : 'Drag canvas to move UV light';
+    activeToolPill.classList.remove('hidden');
+    if (mode === 'light' && activeMode === '3d' && sim && !sim.params.lightEnabled) {
+      sim.setParam('lightEnabled', 1);
+      document.getElementById('ctrl-lightEnabled').checked = true;
+    }
+  }
+}
+
 function mountEngine(mode) {
   if (sim) {
     sim.dispose();
     sim = null;
   }
   activeMode = mode;
+  setPointerMode('orbit');
   document.body.classList.toggle('mode-2d', mode === '2d');
   document.body.classList.toggle('mode-3d', mode === '3d');
   document.getElementById('switch-2d').classList.toggle('active', mode === '2d');
   document.getElementById('switch-2d').setAttribute('aria-checked', String(mode === '2d'));
   document.getElementById('switch-3d').classList.toggle('active', mode === '3d');
   document.getElementById('switch-3d').setAttribute('aria-checked', String(mode === '3d'));
-  brandDim.textContent = mode === '2d' ? '2D' : '3D';
-  drawerHeading.textContent = mode === '2d' ? 'Original 2D (Klein 1:1)' : 'Control Lab (3D)';
+  drawerHeading.textContent = mode === '2d' ? 'Physarum 2D (Klein 1:1)' : 'Physarum 3D Controls';
   document.getElementById('embed-btn-mode').textContent = mode.toUpperCase();
 
   const freshCanvas = recreateCanvas();
@@ -77,9 +88,10 @@ function mountEngine(mode) {
   if (mode === '2d') {
     sim = new Physarum2D(freshCanvas, {
       transparentBg,
+      quality: currentQuality,
       params: readKlein2DParams(),
       onStats: (st) => {
-        telemetryEl.textContent = `${st.fps} FPS · 100k agents · 1000×800 · Klein 1:1`;
+        telemetryEl.textContent = `${st.fps} FPS · ${Math.round(st.agents / 1000)}k`;
       },
     });
   } else {
@@ -87,22 +99,19 @@ function mountEngine(mode) {
       preset: presetParam && PRESETS[presetParam] ? presetParam : 'klein3d',
       theme: themeParam !== null ? Number(themeParam) : undefined,
       autoRotate: autoRotateParam !== null ? autoRotateParam !== '0' : true,
-      numAgents: agentsParam ? Number(agentsParam) : undefined,
-      gridSize: resParam ? Number(resParam) : undefined,
+      quality: currentQuality,
+      gridSize: qs.get('res') ? Number(qs.get('res')) : undefined,
+      numAgents: qs.get('agents') ? Number(qs.get('agents')) : undefined,
       transparentBg,
       onStats: (st) => {
-        telemetryEl.textContent =
-          `${st.fps} FPS · ${(st.agents / 1000).toFixed(0)}k filaments · ${st.gridSize}³ · ${st.precision}`;
+        telemetryEl.textContent = `${st.fps} FPS · ${st.gridSize}³`;
       },
     });
     sync3DControlsFromSim();
   }
 
-  if (!sim || !sim.gl) {
-    fallback.classList.remove('hidden');
-  } else {
-    fallback.classList.add('hidden');
-  }
+  if (!sim || !sim.gl) fallback.classList.remove('hidden');
+  else fallback.classList.add('hidden');
   syncPlayState();
   updateOpenFullLink();
 }
@@ -117,38 +126,31 @@ function readKlein2DParams() {
   };
 }
 
-// Drawer open/close
-const isMobile = isMobileDevice() || window.innerWidth <= 768;
-let drawerOpen = !isMobile && !(isEmbed && controlsParam !== 'full');
+// Drawer always starts collapsed so the view is completely unobstructed!
+let drawerOpen = false;
 function setDrawerOpen(open) {
   drawerOpen = open;
   drawer.classList.toggle('collapsed', !open);
-  document.body.classList.toggle('drawer-open-desktop', open && window.innerWidth > 768);
   document.getElementById('btn-drawer-toggle')?.setAttribute('aria-expanded', String(open));
 }
-setDrawerOpen(drawerOpen);
+setDrawerOpen(false);
 
-setTimeout(() => { if (hintToast) hintToast.style.opacity = '0'; }, 5500);
-
-// Populate Preset Cards, Embed Dropdowns, Science List
+// Build Preset Chips & Science List & Embed Selects
 const presetGrid = document.getElementById('preset-grid');
-const embedPresetSelect = document.getElementById('embed-preset-select');
 const embedOptPreset = document.getElementById('embed-opt-preset');
-
 for (const preset of PRESET_LIST) {
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'preset-card';
   card.dataset.preset = preset.id;
-  card.innerHTML = `<span class="p-name">${preset.shortName}</span><span class="p-desc">${preset.description}</span>`;
+  card.textContent = preset.shortName;
+  card.title = preset.description;
   card.addEventListener('click', () => {
-    if (activeMode !== '3d') return;
+    if (activeMode !== '3d' || !sim) return;
     sim.applyPreset(preset.id);
     sync3DControlsFromSim();
   });
   presetGrid.appendChild(card);
-
-  embedPresetSelect.add(new Option(preset.shortName, preset.id));
   embedOptPreset.add(new Option(preset.name, preset.id));
 }
 
@@ -164,64 +166,38 @@ for (const ref of SCIENCE_REFERENCES) {
   scienceList.appendChild(item);
 }
 
-// =========================================================================
-// 2D Original (1:1 Klein) Controls
-// =========================================================================
-function bindKlein2DControls() {
-  const binds = [
-    { id: 'k2d-sensorOffsetDst', val: 'k2d-val-sensorOffsetDst', key: 'sensorOffsetDst', factor: 0.001, fmt: (v) => v.toFixed(3) },
-    { id: 'k2d-sensorSize', val: 'k2d-val-sensorSize', key: 'sensorSize', factor: 1, fmt: (v) => `${Math.round(v)}` },
-    { id: 'k2d-sensorAngleRad', val: 'k2d-val-sensorAngleRad', key: 'sensorAngleRad', factor: 0.01, fmt: (v) => v.toFixed(2) },
-    { id: 'k2d-turnSpeed', val: 'k2d-val-turnSpeed', key: 'turnSpeed', factor: 1, fmt: (v) => `${v.toFixed(1)} * dt` },
-  ];
-  for (const b of binds) {
-    const el = document.getElementById(b.id);
-    const valEl = document.getElementById(b.val);
-    el.addEventListener('input', () => {
-      const scaled = Number(el.value) * b.factor;
-      valEl.textContent = b.fmt(scaled);
-      if (activeMode === '2d' && sim) sim.setParam(b.key, scaled);
-    });
-  }
-  document.getElementById('k2d-steckMode').addEventListener('change', (e) => {
-    if (activeMode === '2d' && sim) sim.setParam('steckMode', e.target.checked ? 1 : 0);
+// 2D Controls (exact Klein scaling)
+[
+  { id: 'k2d-sensorOffsetDst', val: 'k2d-val-sensorOffsetDst', key: 'sensorOffsetDst', factor: 0.001, fmt: (v) => v.toFixed(3) },
+  { id: 'k2d-sensorSize', val: 'k2d-val-sensorSize', key: 'sensorSize', factor: 1, fmt: (v) => `${Math.round(v)}` },
+  { id: 'k2d-sensorAngleRad', val: 'k2d-val-sensorAngleRad', key: 'sensorAngleRad', factor: 0.01, fmt: (v) => v.toFixed(2) },
+  { id: 'k2d-turnSpeed', val: 'k2d-val-turnSpeed', key: 'turnSpeed', factor: 1, fmt: (v) => `${Math.round(v)}` },
+].forEach((b) => {
+  const el = document.getElementById(b.id);
+  const valEl = document.getElementById(b.val);
+  el.addEventListener('input', () => {
+    const scaled = Number(el.value) * b.factor;
+    valEl.textContent = b.fmt(scaled);
+    if (activeMode === '2d' && sim) sim.setParam(b.key, scaled);
   });
-  document.getElementById('k2d-manual').addEventListener('click', () => {
-    if (activeMode === '2d' && sim) { sim.step(); syncPlayState(); }
-  });
-  document.getElementById('k2d-auto').addEventListener('click', () => {
-    if (activeMode === '2d' && sim) { sim.start(); syncPlayState(); }
-  });
-  document.getElementById('k2d-reset').addEventListener('click', () => {
-    if (activeMode === '2d' && sim) sim.reset();
-  });
-  document.getElementById('k2d-go-3d').addEventListener('click', () => mountEngine('3d'));
-  void KLEIN_DEFAULTS;
-}
-bindKlein2DControls();
+});
+document.getElementById('k2d-steckMode').addEventListener('change', (e) => {
+  if (activeMode === '2d' && sim) sim.setParam('steckMode', e.target.checked ? 1 : 0);
+});
 
-// =========================================================================
-// 3D Volumetric & Filament Controls
-// =========================================================================
+// 3D Controls
 const SLIDERS_3D = [
   { id: 'sensorOffsetDst', fmt: (v) => v.toFixed(3) },
   { id: 'sensorSize', fmt: (v) => `${Math.round(v)}` },
-  { id: 'sensorAngleRad', fmt: (v) => `${v.toFixed(2)} rad (${Math.round((v * 180) / Math.PI)}°)` },
-  { id: 'turnAngleRad', fmt: (v) => `${v.toFixed(2)} rad (${Math.round((v * 180) / Math.PI)}°)` },
-  { id: 'steerRandomness', fmt: (v) => v.toFixed(2) },
+  { id: 'sensorAngleRad', fmt: (v) => `${v.toFixed(2)} rad` },
+  { id: 'turnAngleRad', fmt: (v) => `${v.toFixed(2)} rad` },
   { id: 'moveSpeed', fmt: (v) => v.toFixed(2) },
   { id: 'diffuseRate', fmt: (v) => v.toFixed(1) },
   { id: 'decayRate', fmt: (v) => v.toFixed(2) },
+  { id: 'brightness', fmt: (v) => v.toFixed(2) },
+  { id: 'cutawayZ', fmt: (v) => v.toFixed(2) },
   { id: 'foodAttraction', fmt: (v) => v.toFixed(2) },
   { id: 'oscillationAmp', fmt: (v) => v.toFixed(2) },
-  { id: 'oscillationFreq', fmt: (v) => v.toFixed(1) },
-  { id: 'lightRadius', fmt: (v) => v.toFixed(2) },
-  { id: 'lightStrength', fmt: (v) => v.toFixed(1) },
-  { id: 'crossSpeciesWeight', fmt: (v) => v.toFixed(2) },
-  { id: 'filamentBrightness', fmt: (v) => v.toFixed(2) },
-  { id: 'streakLength', fmt: (v) => v.toFixed(1) },
-  { id: 'volumeGlow', fmt: (v) => v.toFixed(2) },
-  { id: 'cutawayZ', fmt: (v) => v.toFixed(2) },
 ];
 const TOGGLES_3D = ['steckMode', 'showFood', 'lightEnabled', 'chemorepulsion', 'showBounds'];
 const SELECTS_3D = ['boundaryMode', 'numSpecies', 'palette'];
@@ -243,16 +219,10 @@ function sync3DControlsFromSim() {
     const el = document.getElementById(`ctrl-${sel}`);
     if (el) el.value = String(Math.round(p[sel]));
   }
-  document.getElementById('ctrl-gridSize').value = String(sim.gridSize);
-  document.getElementById('ctrl-agentCount').value = String(sim.numAgents);
-  document.getElementById('val-agentCount').textContent = sim.numAgents.toLocaleString();
   document.getElementById('ctrl-autoRotate').checked = sim.camera.autoRotate;
-  document.getElementById('btn-autorotate').classList.toggle('active', sim.camera.autoRotate);
-
   document.querySelectorAll('.preset-card').forEach((c) => {
     c.classList.toggle('active', c.dataset.preset === sim.currentPresetId);
   });
-  embedPresetSelect.value = sim.currentPresetId;
   updateOpenFullLink();
   syncPlayState();
 }
@@ -270,7 +240,6 @@ function syncPlayState() {
   document.getElementById('icon-play').textContent = running ? '⏸' : '▶';
   document.getElementById('btn-play').classList.toggle('active', running);
   document.getElementById('btn-auto-update').classList.toggle('active', running);
-  document.getElementById('k2d-auto').classList.toggle('active', running);
   document.getElementById('embed-btn-play').textContent = running ? '⏸' : '▶';
 }
 
@@ -309,21 +278,25 @@ for (const sel of SELECTS_3D) {
   });
 }
 
-document.getElementById('ctrl-gridSize').addEventListener('change', (e) => {
-  if (activeMode === '3d' && sim) sim.setResolution(Number(e.target.value));
-});
-document.getElementById('ctrl-agentCount').addEventListener('input', (e) => {
-  document.getElementById('val-agentCount').textContent = Number(e.target.value).toLocaleString();
-});
-document.getElementById('ctrl-agentCount').addEventListener('change', (e) => {
-  if (activeMode === '3d' && sim) sim.setAgentCount(Number(e.target.value));
-});
 document.getElementById('ctrl-autoRotate').addEventListener('change', (e) => {
-  if (activeMode === '3d' && sim) {
-    sim.camera.autoRotate = e.target.checked;
-    document.getElementById('btn-autorotate').classList.toggle('active', sim.camera.autoRotate);
-  }
+  if (activeMode === '3d' && sim) sim.camera.autoRotate = e.target.checked;
 });
+document.getElementById('ctrl-quality').value = currentQuality;
+document.getElementById('ctrl-quality').addEventListener('change', (e) => {
+  currentQuality = e.target.value;
+  sim?.setQuality(currentQuality);
+});
+
+// Biology pointer tools
+document.getElementById('btn-place-food').addEventListener('click', () => {
+  setPointerMode('food');
+  if (detectMobile() || window.innerWidth <= 768) setDrawerOpen(false);
+});
+document.getElementById('btn-drag-light').addEventListener('click', () => {
+  setPointerMode('light');
+  if (detectMobile() || window.innerWidth <= 768) setDrawerOpen(false);
+});
+document.getElementById('btn-tool-done').addEventListener('click', () => setPointerMode('orbit'));
 
 document.querySelectorAll('[data-food]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -340,63 +313,32 @@ document.querySelectorAll('[data-food]').forEach((btn) => {
   });
 });
 
-// Tabs
-document.querySelectorAll('.tab').forEach((tab) => {
-  tab.addEventListener('click', () => {
-    const name = tab.dataset.tab;
-    document.querySelectorAll('.tab').forEach((t) => {
-      t.classList.toggle('active', t === tab);
-      t.setAttribute('aria-selected', String(t === tab));
-    });
-    document.querySelectorAll('.tab-panel').forEach((p) => {
-      p.classList.toggle('active', p.id === `tab-${name}`);
-    });
-  });
-});
-
-// Engine switcher buttons
+// Primary Buttons
 document.getElementById('switch-2d').addEventListener('click', () => mountEngine('2d'));
 document.getElementById('switch-3d').addEventListener('click', () => mountEngine('3d'));
-
-// Top action bar
-function downloadSnapshot() {
-  if (!sim) return;
-  const a = document.createElement('a');
-  a.href = sim.capturePNG();
-  a.download = `physarum-${activeMode}-${Date.now()}.png`;
-  a.click();
-}
 document.getElementById('btn-play').addEventListener('click', () => { sim?.togglePlay(); syncPlayState(); });
 document.getElementById('btn-auto-update').addEventListener('click', () => { sim?.start(); syncPlayState(); });
-document.getElementById('btn-step').addEventListener('click', () => { sim?.step(); syncPlayState(); });
 document.getElementById('btn-manual-update').addEventListener('click', () => { sim?.step(); syncPlayState(); });
 document.getElementById('btn-reset').addEventListener('click', () => sim?.reset());
 document.getElementById('btn-reset-cam').addEventListener('click', () => {
   if (activeMode === '3d' && sim) sim.camera.reset(sim.params.boundaryMode);
 });
-document.getElementById('btn-autorotate').addEventListener('click', () => {
-  if (activeMode !== '3d' || !sim) return;
-  sim.camera.autoRotate = !sim.camera.autoRotate;
-  document.getElementById('ctrl-autoRotate').checked = sim.camera.autoRotate;
-  document.getElementById('btn-autorotate').classList.toggle('active', sim.camera.autoRotate);
-});
-document.getElementById('btn-screenshot').addEventListener('click', downloadSnapshot);
-document.getElementById('btn-snap-png').addEventListener('click', downloadSnapshot);
 document.getElementById('btn-drawer-toggle').addEventListener('click', () => setDrawerOpen(!drawerOpen));
 document.getElementById('btn-drawer-close').addEventListener('click', () => setDrawerOpen(false));
+document.getElementById('btn-snap-png').addEventListener('click', () => {
+  if (!sim) return;
+  const a = document.createElement('a');
+  a.href = sim.capturePNG();
+  a.download = `physarum-${activeMode}-${Date.now()}.png`;
+  a.click();
+});
 
-// Embed corner controls
+// Embed Corner Controls
 document.getElementById('embed-btn-play').addEventListener('click', () => { sim?.togglePlay(); syncPlayState(); });
 document.getElementById('embed-btn-reset').addEventListener('click', () => sim?.reset());
 document.getElementById('embed-btn-mode').addEventListener('click', () => mountEngine(activeMode === '3d' ? '2d' : '3d'));
-embedPresetSelect.addEventListener('change', (e) => {
-  if (activeMode === '3d' && sim) {
-    sim.applyPreset(e.target.value);
-    sync3DControlsFromSim();
-  }
-});
 
-// Modals & Embed Snippets
+// Modals
 function openModal(id) {
   document.getElementById(id).classList.remove('hidden');
   if (id === 'modal-embed') updateEmbedSnippets();
@@ -412,14 +354,12 @@ function getBaseUrl() {
   }
   return HOSTED_DEFAULT;
 }
-
 function updateEmbedSnippets() {
   const base = getBaseUrl();
   const mode = document.getElementById('embed-opt-mode').value;
   const preset = embedOptPreset.value || 'klein3d';
   const ctrl = document.getElementById('embed-opt-controls').value;
   const rotate = document.getElementById('embed-opt-rotate').checked ? '1' : '0';
-
   const q = new URLSearchParams({ embed: '1', mode, controls: ctrl });
   if (mode === '3d') {
     q.set('preset', preset);
@@ -430,7 +370,7 @@ function updateEmbedSnippets() {
 `<iframe
   src="${url}"
   title="Physarum Simulation"
-  style="width:100%;aspect-ratio:16/10;border:0;border-radius:12px;overflow:hidden;background:#080a10;"
+  style="width:100%;aspect-ratio:16/10;border:0;border-radius:12px;overflow:hidden;background:#000;"
   allow="fullscreen"
   loading="lazy">
 </iframe>`;
@@ -442,7 +382,6 @@ function updateEmbedSnippets() {
   style="display:block;width:100%;aspect-ratio:16/10;border-radius:12px;overflow:hidden;">
 </physarum-3d>`;
 }
-
 embedOptPreset.value = presetParam && PRESETS[presetParam] ? presetParam : 'klein3d';
 ['embed-opt-mode', 'embed-opt-preset', 'embed-opt-controls', 'embed-opt-rotate'].forEach((id) => {
   document.getElementById(id).addEventListener('change', updateEmbedSnippets);
@@ -460,23 +399,7 @@ document.querySelectorAll('.copy-btn').forEach((btn) => {
   });
 });
 
-// Pointer Modes (3D)
-document.querySelectorAll('.mode-pill').forEach((pill) => {
-  pill.addEventListener('click', () => {
-    pointerMode = pill.dataset.mode;
-    document.querySelectorAll('.mode-pill').forEach((p) => {
-      p.classList.toggle('active', p === pill);
-      p.setAttribute('aria-checked', String(p === pill));
-    });
-    canvas.classList.toggle('mode-food', pointerMode === 'food');
-    canvas.classList.toggle('mode-light', pointerMode === 'light');
-    if (pointerMode === 'light' && activeMode === '3d' && sim && !sim.params.lightEnabled) {
-      sim.setParam('lightEnabled', 1);
-      document.getElementById('ctrl-lightEnabled').checked = true;
-    }
-  });
-});
-
+// Pointer Events (3D Orbit / Pinch Zoom / Pan / Food / UV Light)
 function bindCanvasEvents(target) {
   target.addEventListener('pointerdown', (e) => {
     if (activeMode !== '3d' || !sim) return;
@@ -560,19 +483,15 @@ function bindCanvasEvents(target) {
   }, { passive: false });
 }
 
-// Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.code === 'Space') { e.preventDefault(); sim?.togglePlay(); syncPlayState(); }
   else if (e.key === '.') { sim?.step(); syncPlayState(); }
   else if (e.key.toLowerCase() === 'r') { sim?.reset(); }
-  else if (e.key === 'Escape') { closeModal('modal-science'); closeModal('modal-embed'); }
+  else if (e.key === 'Escape') { closeModal('modal-science'); closeModal('modal-embed'); setDrawerOpen(false); }
 });
 
-window.addEventListener('resize', () => {
-  sim?.resize();
-  document.body.classList.toggle('drawer-open-desktop', drawerOpen && window.innerWidth > 768);
-});
+window.addEventListener('resize', () => sim?.resize());
 
 // postMessage API for Embedded Websites
 window.addEventListener('message', (e) => {
@@ -608,5 +527,4 @@ if (window.parent !== window) {
   window.parent.postMessage({ source: 'physarum-3d', type: 'ready', mode: activeMode }, '*');
 }
 
-void appEl;
 mountEngine(initialMode);

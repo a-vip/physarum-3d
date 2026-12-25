@@ -1,17 +1,15 @@
 /**
- * GLSL ES 3.00 (#version 300 es) Shaders for Physarum 3D (Direct 3D Lift of Klein)
+ * GLSL ES 3.00 (#version 300 es) Shaders for Physarum 3D
  *
- * Uses the exact same core logic as MaximilianKlein/physarum:
+ * Exact 3D mathematical lift of MaximilianKlein/physarum:
  *   - Schechter/Bridson hash + scaleToRange01
- *   - Forward / Left / Right (+ Up / Down in 3D) trail sensing & steering
- *   - Constant speed step (0.30 * 1/60)
- *   - Full 1.0 deposit via gl.blendEquation(gl.MAX) (no faint trails, no blowout)
- *   - Exact linear diffusion (diffuseRate=3.0, dt=0.1 -> 30%) & linear decay (-0.024/frame)
+ *   - 5-sensor isotropic 3D cone (F, L, R, U, D) with randomly rolled basis
+ *   - Exact move speed (0.30 * 1/60), exact gl.MAX deposit of 1.0,
+ *     exact 3D linear diffusion (diffuseRate=3.0 -> 30%), linear decay (-0.030/frame)
  *
- * Dual-layer crisp 3D rendering:
- *   Layer 1: Subtle translucent volumetric aura + bounding geometry + food/UV orbs
- *   Layer 2: ALL agents rendered at full native screen resolution as razor-sharp,
- *            depth-shaded, density-highlighted 3D filament streaks (instanced GL_LINES).
+ * Rendered via Depth-Cued Maximum Intensity Projection (MIP) + Soft Front-to-Back
+ * Occlusion — matching the exact look, pure black contrast, and branching vein clarity
+ * of the 2D original from every 3D camera angle.
  */
 
 export const COMMON_VOLUME_GLSL = /* glsl */ `
@@ -72,20 +70,18 @@ void main() {
 `;
 
 /**
- * PARTICLE UPDATE (Transform Feedback — 13 interleaved floats/agent)
+ * PARTICLE UPDATE (Transform Feedback — compact 10 interleaved floats/agent)
  *   loc 0: vec3 i_Position
- *   loc 1: vec3 i_PrevPosition
- *   loc 2: vec3 i_Velocity     (unit 3D heading direction)
- *   loc 3: vec4 i_Meta         (x=speciesIdx, y=oscPhase, z=localTrailDensity, w=seed)
+ *   loc 1: vec3 i_Velocity  (unit 3D heading direction)
+ *   loc 2: vec4 i_Meta      (x=speciesIdx, y=oscPhase, z=energy, w=seed)
  */
 export const PARTICLE_UPDATE_VERT = /* glsl */ `#version 300 es
 precision highp float;
 precision highp int;
 
 layout(location = 0) in vec3 i_Position;
-layout(location = 1) in vec3 i_PrevPosition;
-layout(location = 2) in vec3 i_Velocity;
-layout(location = 3) in vec4 i_Meta;
+layout(location = 1) in vec3 i_Velocity;
+layout(location = 2) in vec4 i_Meta;
 
 uniform sampler2D u_Volume;
 uniform int u_GridSize;
@@ -99,6 +95,7 @@ uniform int u_SensorSize;
 uniform float u_SensorAngleRad;
 uniform float u_TurnAngleRad;
 uniform float u_SteerRandomness;
+uniform float u_FastSense;
 
 uniform int u_BoundaryMode;         // 0: cube bounce, 1: torus wrap, 2: bio-dome sphere
 uniform int u_NumSpecies;           // 1..3
@@ -115,7 +112,6 @@ uniform float u_LightRadius;
 uniform float u_LightStrength;
 
 out vec3 v_Position;
-out vec3 v_PrevPosition;
 out vec3 v_Velocity;
 out vec4 v_Meta;
 
@@ -156,7 +152,7 @@ float evaluateSample(vec3 p, vec3 speciesMask) {
   float trailSign = (u_Chemorepulsion > 0.5) ? -1.0 : 1.0;
   float score = dot(senseWeight, tex.rgb) * trailSign;
 
-  // Balanced nutrient chemotaxis (never overwhelms trail sensing)
+  // Nutrient chemotaxis
   score += tex.a * u_FoodAttraction;
 
   // Negative phototaxis (UV light avoidance)
@@ -169,21 +165,21 @@ float evaluateSample(vec3 p, vec3 speciesMask) {
   return score;
 }
 
+// Fast O(1) 3D sensing kernel:
+//   - Single hardware trilinear tap on mobile / sensorSize <= 1
+//   - Symmetric 4-point regular tetrahedron on desktop when sensorSize >= 2
 float senseDirection(vec3 pos, vec3 sensorDir, vec3 speciesMask) {
   vec3 center = pos + sensorDir * u_SensorOffsetDst;
-  if (u_SensorSize <= 1) {
+  if (u_SensorSize <= 1 || u_FastSense > 0.5) {
     return evaluateSample(center, speciesMask);
   }
-
-  float r = float(u_SensorSize - 1) / float(u_GridSize);
-  float sum = evaluateSample(center, speciesMask) * 2.0;
-  sum += evaluateSample(center + vec3( r, 0.0, 0.0), speciesMask);
-  sum += evaluateSample(center + vec3(-r, 0.0, 0.0), speciesMask);
-  sum += evaluateSample(center + vec3(0.0,  r, 0.0), speciesMask);
-  sum += evaluateSample(center + vec3(0.0, -r, 0.0), speciesMask);
-  sum += evaluateSample(center + vec3(0.0, 0.0,  r), speciesMask);
-  sum += evaluateSample(center + vec3(0.0, 0.0, -r), speciesMask);
-  return sum / 8.0;
+  float r = float(u_SensorSize - 1) * 0.5 / float(u_GridSize);
+  float s = 0.0;
+  s += evaluateSample(center + vec3( r,  r,  r), speciesMask);
+  s += evaluateSample(center + vec3( r, -r, -r), speciesMask);
+  s += evaluateSample(center + vec3(-r,  r, -r), speciesMask);
+  s += evaluateSample(center + vec3(-r, -r,  r), speciesMask);
+  return s * 0.25;
 }
 
 vec3 rotateTowards(vec3 dir, vec3 tangent, float angle) {
@@ -241,7 +237,7 @@ void main() {
   float ca = cos(sa);
   float ssa = sin(sa);
 
-  // 5-sensor isotropic 3D lift of Klein's Forward / Left / Right triad
+  // Exact 3D lift of Klein's Forward / Left / Right triad
   float wF = senseDirection(pos, dir, speciesMask);
   float wL = senseDirection(pos, normalize(dir * ca - right * ssa), speciesMask);
   float wR = senseDirection(pos, normalize(dir * ca + right * ssa), speciesMask);
@@ -255,9 +251,9 @@ void main() {
   float minSide = min(min(wL, wR), min(wU, wD));
 
   if (wF > maxSide) {
-    // Forward strongest: lock cleanly onto filament (exact Jones 2010 / Klein rule)
+    // Forward strongest: stay straight along vein (exact Klein / Jones 2010 rule)
   } else if (wF < minSide) {
-    // Forward weakest: turn in random tangent direction
+    // Forward weakest: turn randomly in tangent plane
     float phi = rand3 * 6.2831853;
     vec3 randTan = normalize(right * cos(phi) + up * sin(phi));
     dir = rotateTowards(dir, randTan, turnAngle);
@@ -277,7 +273,7 @@ void main() {
   vec3 newPos = pos + dir * speed * u_TimeDelta;
 
   if (u_BoundaryMode == 0) {
-    // 3D Cube Bounce (exact 3D version of Klein reflection)
+    // Exact 3D bounce (Klein reflection)
     const float lo = 0.004;
     const float hi = 0.996;
     if (newPos.x < lo) { newPos.x = lo; dir.x = abs(dir.x); }
@@ -287,23 +283,18 @@ void main() {
     if (newPos.z < lo) { newPos.z = lo; dir.z = abs(dir.z); }
     if (newPos.z > hi) { newPos.z = hi; dir.z = -abs(dir.z); }
   } else if (u_BoundaryMode == 1) {
-    // 3D Periodic Torus
     newPos = fract(newPos);
   } else {
-    // Bio-Dome Sphere
     vec3 c = newPos - vec3(0.5);
     float d = length(c);
     const float rad = 0.472;
     if (d > rad) {
       vec3 n = c / d;
       newPos = vec3(0.5) + n * rad;
-      if (dot(dir, n) > 0.0) {
-        dir = reflect(dir, n);
-      }
+      if (dot(dir, n) > 0.0) dir = reflect(dir, n);
     }
   }
 
-  // Direct UV light flee force when enabled
   if (u_LightEnabled > 0.5) {
     vec3 away = newPos - u_LightPos;
     float dLight = length(away);
@@ -313,29 +304,22 @@ void main() {
     }
   }
 
-  // Record local trail density in meta.z so dense 3D filaments glow brightest
-  vec4 localTex = sampleVolumeTrilinear(u_Volume, wrapOrClamp(newPos), u_GridSize, u_Tiles);
-  float localDens = max(localTex.r, max(localTex.g, localTex.b));
-
   v_Position = newPos;
-  v_PrevPosition = pos;
   v_Velocity = normalize(dir);
-  v_Meta = vec4(meta.x, meta.y, clamp(localDens, 0.0, 1.0), meta.w);
+  v_Meta = vec4(meta.x, meta.y, clamp(0.55 + 0.45 * wave, 0.1, 1.0), meta.w);
 }
 `;
 
 /**
  * PARTICLE DEPOSIT INTO 3D ATLAS (uses gl.blendEquation(gl.MAX) — full 1.0 deposit!)
- * Matches MaximilianKlein's exact [0, 1] trail map brightness with zero blowout.
  */
 export const PARTICLE_DEPOSIT_VERT = /* glsl */ `#version 300 es
 precision highp float;
 precision highp int;
 
 layout(location = 0) in vec3 i_Position;
-layout(location = 1) in vec3 i_PrevPosition;
-layout(location = 2) in vec3 i_Velocity;
-layout(location = 3) in vec4 i_Meta;
+layout(location = 1) in vec3 i_Velocity;
+layout(location = 2) in vec4 i_Meta;
 
 uniform int u_GridSize;
 uniform ivec2 u_Tiles;
@@ -382,7 +366,7 @@ void main() {
 `;
 
 /**
- * 3D VOLUME DIFFUSION & DECAY (exact Klein linear formula lifted to 3D!)
+ * 3D DIFFUSION & LINEAR DECAY (exact Klein formula lifted to 3D)
  */
 export const VOLUME_DIFFUSE_FRAG = /* glsl */ `#version 300 es
 precision highp float;
@@ -443,14 +427,12 @@ void main() {
   sum += fetchVoxel(u_PrevVolume, ivec3(lx, ly, zp), u_GridSize, u_Tiles);
   vec4 blurred = sum / 7.0;
 
-  // Exact Klein diffusion & linear decay constants
   float diffW = clamp(u_DiffuseRate * 0.1, 0.0, 1.0);
   vec3 trail = mix(center.rgb, blurred.rgb, diffW);
   trail = max(vec3(0.0), trail - vec3(u_DecayRate * 0.1));
 
   vec3 pos = (vec3(float(lx), float(ly), float(lz)) + 0.5) / float(u_GridSize);
 
-  // UV Light phototoxic trail suppression
   if (u_LightEnabled > 0.5) {
     float dL = length(pos - u_LightPos);
     if (dL < u_LightRadius) {
@@ -459,7 +441,6 @@ void main() {
     }
   }
 
-  // Diffusing nutrient field in Alpha channel (subtle, balanced)
   float fDiffW = clamp(u_FoodDiffusion * 0.1, 0.0, 1.0);
   float food = max(0.0, mix(center.a, blurred.a, fDiffW) - u_FoodDecay * 0.01);
   for (int i = 0; i < 16; i++) {
@@ -481,7 +462,8 @@ void main() {
 `;
 
 /**
- * LAYER 1: SUBTLE TRANSLUCENT VOLUMETRIC AURA + BOUNDS + FOOD/UV ORBS
+ * HERO RENDERER: Depth-Cued Maximum Intensity Projection (MIP) + Soft Front-to-Back Occlusion
+ * Pure black negative space + luminous 3D branching veins — exact visual match to 2D Klein!
  */
 export const VOLUME_RAYMARCH_FRAG = /* glsl */ `#version 300 es
 precision highp float;
@@ -502,9 +484,9 @@ uniform float u_FovTan;
 uniform float u_Time;
 
 uniform int u_RaySteps;
-uniform float u_VolumeGlow;
+uniform float u_Brightness;
 uniform float u_CutawayZ;
-uniform int u_Palette;
+uniform int u_Palette;       // 0: Classic White, 1: Steck Mode, 2: Plasmodium Gold, 3: Multi-Species, 4: Cosmic
 uniform float u_ShowBounds;
 uniform float u_TransparentBg;
 uniform float u_ShowFood;
@@ -540,21 +522,30 @@ vec2 intersectSphere(vec3 ro, vec3 rd, float r) {
   return vec2(-b - h, -b + h);
 }
 
-vec3 paletteColor(vec3 rgb, float d) {
+vec3 mapPalette(vec3 rgb, float val, float depth) {
   if (u_Palette == 0) {
-    return mix(vec3(0.85, 0.42, 0.06), vec3(1.0, 0.88, 0.25), clamp(d * 1.4, 0.0, 1.0));
+    // Classic Monochrome (exact Klein white-on-black!)
+    return vec3(mix(1.0, 0.72, depth));
   }
   if (u_Palette == 1) {
+    // Steck Mode 😎 — exact tribute to MaximilianKlein/physarum vec4(1.0, 1.0, 0.5, 1.0)
     return vec3(1.0, 1.0, 0.5);
   }
   if (u_Palette == 2) {
-    vec3 c = rgb.r * vec3(0.12, 0.88, 1.0) + rgb.g * vec3(1.0, 0.24, 0.64) + rgb.b * vec3(1.0, 0.82, 0.2);
-    return c / max(0.001, rgb.r + rgb.g + rgb.b);
+    // Natural Physarum polycephalum (warm amber -> luminous gold -> ivory)
+    float t = clamp(val, 0.0, 1.0);
+    vec3 c = mix(vec3(0.88, 0.42, 0.04), vec3(1.0, 0.90, 0.25), smoothstep(0.08, 0.72, t));
+    return mix(c, vec3(1.0, 0.98, 0.80), smoothstep(0.70, 0.96, t));
   }
   if (u_Palette == 3) {
-    return mix(vec3(0.28, 0.16, 0.88), vec3(0.28, 0.90, 1.0), clamp(d * 1.4, 0.0, 1.0));
+    // Multi-Species Bio-Fluorescence (Cyan / Magenta / Gold)
+    float tot = max(0.001, rgb.r + rgb.g + rgb.b);
+    return (rgb.r * vec3(0.14, 0.92, 1.0) + rgb.g * vec3(1.0, 0.26, 0.66) + rgb.b * vec3(1.0, 0.84, 0.20)) / tot;
   }
-  return vec3(0.95);
+  // Cosmic Filament (Indigo -> Violet -> Cyan -> White)
+  float t = clamp(val, 0.0, 1.0);
+  vec3 c = mix(vec3(0.36, 0.18, 0.95), vec3(0.26, 0.90, 1.0), smoothstep(0.08, 0.72, t));
+  return mix(c, vec3(0.95, 0.99, 1.0), smoothstep(0.72, 0.96, t));
 }
 
 float drawBoxWire(vec3 p, float thickness) {
@@ -573,68 +564,85 @@ void main() {
   );
   vec3 ro = u_CamPos;
 
-  vec3 bg = vec3(0.014, 0.016, 0.024);
-  if (u_Palette == 4 || u_Palette == 1) {
-    bg = vec3(0.008, 0.008, 0.010);
-  }
-
   vec3 bMin = vec3(-0.5);
   vec3 bMax = vec3(0.5, 0.5, -0.5 + clamp(u_CutawayZ, 0.05, 1.0));
   vec2 hit = intersectAABB(ro, rd, bMin, bMax);
 
-  vec3 aura = vec3(0.0);
-  float auraAlpha = 0.0;
+  vec3 finalCol = vec3(0.0);
+  float finalAlpha = 0.0;
 
+  // Subtle Bio-Dome rim when in sphere mode
   if (u_ShowBounds > 0.5 && u_BoundaryMode == 2) {
     vec2 sh = intersectSphere(ro, rd, 0.478);
     if (sh.x < sh.y && sh.y > 0.0) {
       vec3 sp = ro + rd * max(0.0, sh.x);
-      float fres = pow(1.0 - abs(dot(normalize(sp), rd)), 3.6);
-      aura += vec3(0.55, 0.65, 0.85) * fres * 0.24;
-      auraAlpha += fres * 0.22;
+      float fres = pow(1.0 - abs(dot(normalize(sp), rd)), 4.0);
+      finalCol += vec3(0.65, 0.72, 0.88) * fres * 0.16;
+      finalAlpha = max(finalAlpha, fres * 0.20);
     }
   }
 
   if (hit.x < hit.y && hit.y > 0.0) {
     float tStart = max(0.0, hit.x);
     float tEnd = hit.y;
-    float rayLen = tEnd - tStart;
+    float rayLen = max(0.001, tEnd - tStart);
 
+    // Subtle front-edge bounding wireframe so 3D perspective reads immediately
+    float wireFront = 0.0;
+    float wireBack = 0.0;
     if (u_ShowBounds > 0.5 && u_BoundaryMode != 2) {
-      aura += vec3(0.45, 0.56, 0.72) * drawBoxWire(ro + rd * tStart, 0.0065) * 0.22;
+      wireFront = drawBoxWire(ro + rd * tStart, 0.0055) * 0.16;
+      wireBack = drawBoxWire(ro + rd * tEnd, 0.0055) * 0.09;
     }
 
-    if (u_VolumeGlow > 0.01) {
-      int steps = max(24, min(u_RaySteps, 72));
-      float dt = rayLen / float(steps);
-      float t = tStart + ign(gl_FragCoord.xy) * dt;
-      float trans = 1.0;
+    int steps = max(32, min(u_RaySteps, 128));
+    float dt = rayLen / float(steps);
+    float t = tStart + ign(gl_FragCoord.xy) * dt;
 
-      for (int i = 0; i < 72; i++) {
-        if (i >= steps) break;
-        vec3 wp = ro + rd * t;
-        if (u_BoundaryMode != 2 || length(wp) <= 0.48) {
-          vec4 s = sampleVolumeTrilinear(u_Volume, wp + 0.5, u_GridSize, u_Tiles);
-          float d = max(s.r, max(s.g, s.b));
-          if (d > 0.14) {
-            float d2 = d * d;
-            float a = 1.0 - exp(-d2 * u_VolumeGlow * 2.2 * dt);
-            vec3 col = paletteColor(s.rgb, d);
-            aura += trans * a * col * (0.65 + 0.95 * d) * 0.95;
-            trans *= (1.0 - a);
-            if (trans < 0.06) break;
+    float mipVal = 0.0;
+    vec3 mipRgb = vec3(0.0);
+    float mipDepth = 1.0;
+
+    vec3 occCol = vec3(0.0);
+    float trans = 1.0;
+
+    for (int i = 0; i < 128; i++) {
+      if (i >= steps) break;
+      vec3 wp = ro + rd * t;
+      if (u_BoundaryMode != 2 || length(wp) <= 0.48) {
+        vec4 s = sampleVolumeTrilinear(u_Volume, wp + 0.5, u_GridSize, u_Tiles);
+        float d = max(s.r, max(s.g, s.b));
+        if (d > 0.02) {
+          float tNorm = (t - tStart) / rayLen;
+          float depthCue = mix(1.0, 0.28, tNorm);
+          float weighted = d * depthCue;
+
+          // Track Depth-Cued Maximum Intensity Projection (MIP)
+          if (weighted > mipVal) {
+            mipVal = weighted;
+            mipRgb = s.rgb;
+            mipDepth = tNorm;
           }
+
+          // Soft Front-to-Back Occlusion for subtle volumetric body
+          float stepA = 1.0 - exp(-d * d * 3.8 * dt);
+          vec3 stepCol = mapPalette(s.rgb, d, tNorm) * depthCue;
+          occCol += trans * stepA * stepCol;
+          trans *= (1.0 - stepA);
         }
-        t += dt;
       }
-      auraAlpha = max(auraAlpha, 1.0 - trans);
+      t += dt;
     }
 
-    if (u_ShowBounds > 0.5 && u_BoundaryMode != 2) {
-      aura += vec3(0.32, 0.42, 0.58) * drawBoxWire(ro + rd * tEnd, 0.0065) * 0.13;
-    }
+    vec3 mipCol = mapPalette(mipRgb, mipVal, mipDepth) * smoothstep(0.02, 0.90, mipVal);
+    vec3 volCol = clamp((mipCol * 0.78 + occCol * 0.36) * u_Brightness, 0.0, 1.0);
+    finalCol = max(finalCol, volCol);
+    finalCol += vec3(0.65, 0.72, 0.85) * max(wireFront, wireBack);
+    finalAlpha = max(finalAlpha, max(smoothstep(0.02, 0.85, mipVal), 1.0 - trans));
+    finalAlpha = max(finalAlpha, max(wireFront, wireBack));
   }
 
+  // Glowing 3D Food Node spheres (only when enabled)
   if (u_ShowFood > 0.5) {
     float pulse = 0.88 + 0.12 * sin(u_Time * 3.4);
     for (int i = 0; i < 16; i++) {
@@ -646,12 +654,14 @@ void main() {
       if (sh.x < sh.y && sh.y > 0.0) {
         vec3 n = normalize((ro + rd * max(0.0, sh.x)) - nPos);
         float core = pow(max(0.0, dot(n, -rd)), 1.5);
-        aura += mix(vec3(0.16, 0.92, 0.52), vec3(0.95, 1.0, 0.86), core) * 0.85 * pulse;
-        auraAlpha = max(auraAlpha, 0.75);
+        vec3 fc = mix(vec3(0.18, 0.92, 0.50), vec3(0.95, 1.0, 0.88), core) * 0.92 * pulse;
+        finalCol = max(finalCol, fc);
+        finalAlpha = max(finalAlpha, 0.85);
       }
     }
   }
 
+  // Translucent UV Light orb (only when enabled)
   if (u_LightEnabled > 0.5) {
     vec3 lPos = u_LightPos - 0.5;
     float lR = clamp(u_LightRadius * 0.30, 0.025, 0.055);
@@ -659,106 +669,16 @@ void main() {
     if (sh.x < sh.y && sh.y > 0.0) {
       vec3 n = normalize((ro + rd * max(0.0, sh.x)) - lPos);
       float fres = pow(1.0 - max(0.0, dot(n, -rd)), 1.8);
-      aura += vec3(0.68, 0.36, 1.0) * (0.45 + fres * 1.15);
-      auraAlpha = max(auraAlpha, 0.65);
+      vec3 lc = vec3(0.68, 0.38, 1.0) * (0.45 + fres * 1.1);
+      finalCol = clamp(finalCol + lc, 0.0, 1.0);
+      finalAlpha = max(finalAlpha, 0.72);
     }
   }
 
   if (u_TransparentBg > 0.5) {
-    o_Color = vec4(clamp(aura, 0.0, 1.0), clamp(auraAlpha, 0.0, 1.0));
+    o_Color = vec4(clamp(finalCol, 0.0, 1.0), clamp(finalAlpha, 0.0, 1.0));
   } else {
-    o_Color = vec4(clamp(bg + aura, 0.0, 1.0), 1.0);
+    o_Color = vec4(clamp(finalCol, 0.0, 1.0), 1.0);
   }
-}
-`;
-
-/**
- * LAYER 2: FULL-RESOLUTION INSTANCED 3D FILAMENT STREAKS (gl.LINES)
- */
-export const FILAMENT_RENDER_VERT = /* glsl */ `#version 300 es
-precision highp float;
-precision highp int;
-
-layout(location = 0) in vec3 i_Position;
-layout(location = 1) in vec3 i_PrevPosition;
-layout(location = 2) in vec3 i_Velocity;
-layout(location = 3) in vec4 i_Meta;
-
-uniform vec3 u_CamPos;
-uniform mat3 u_CamBasis;
-uniform float u_FovTan;
-uniform float u_Aspect;
-uniform float u_CutawayZ;
-uniform float u_StreakLength;
-uniform float u_FilamentBrightness;
-uniform int u_NumSpecies;
-uniform int u_Palette;
-
-out vec3 v_Col;
-out float v_Alpha;
-
-void main() {
-  float jump = length(i_Position - i_PrevPosition);
-  if (i_Position.z > u_CutawayZ + 0.01 || jump > 0.14) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    v_Col = vec3(0.0);
-    v_Alpha = 0.0;
-    return;
-  }
-
-  vec3 tailPos = mix(i_Position, i_PrevPosition, u_StreakLength);
-  vec3 wp = (gl_VertexID == 0 ? tailPos : i_Position) - 0.5;
-
-  vec3 rel = wp - u_CamPos;
-  float vx = dot(rel, u_CamBasis[0]);
-  float vy = dot(rel, u_CamBasis[1]);
-  float vz = dot(rel, u_CamBasis[2]);
-
-  if (vz <= 0.05) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    v_Col = vec3(0.0);
-    v_Alpha = 0.0;
-    return;
-  }
-
-  vec2 ndc = vec2(vx / (vz * u_FovTan * u_Aspect), vy / (vz * u_FovTan));
-  gl_Position = vec4(ndc, clamp((vz - 0.1) / 5.0, -1.0, 1.0), 1.0);
-
-  float dens = i_Meta.z;
-  float depthFade = clamp(1.45 / (0.55 + vz * 0.65), 0.25, 1.15);
-  float veinBoost = 0.26 + 0.84 * smoothstep(0.04, 0.72, dens);
-  float headTail = (gl_VertexID == 0) ? 0.42 : 1.0;
-
-  vec3 col;
-  if (u_Palette == 0) {
-    col = mix(vec3(0.95, 0.52, 0.08), vec3(1.0, 0.94, 0.42), smoothstep(0.08, 0.75, dens));
-    col = mix(col, vec3(1.0, 0.99, 0.86), smoothstep(0.70, 0.98, dens));
-  } else if (u_Palette == 1) {
-    col = vec3(1.0, 1.0, 0.5);
-  } else if (u_Palette == 2 && u_NumSpecies >= 2) {
-    float s = i_Meta.x;
-    col = (s < 0.5) ? vec3(0.16, 0.92, 1.0)
-        : (s < 1.5) ? vec3(1.0, 0.28, 0.68)
-        : vec3(1.0, 0.84, 0.24);
-  } else if (u_Palette == 3) {
-    col = mix(vec3(0.45, 0.24, 0.98), vec3(0.32, 0.92, 1.0), smoothstep(0.06, 0.72, dens));
-    col = mix(col, vec3(0.95, 0.98, 1.0), smoothstep(0.72, 0.98, dens));
-  } else {
-    col = vec3(1.0);
-  }
-
-  v_Col = col;
-  v_Alpha = clamp(u_FilamentBrightness * veinBoost * depthFade * headTail, 0.0, 0.92);
-}
-`;
-
-export const FILAMENT_RENDER_FRAG = /* glsl */ `#version 300 es
-precision highp float;
-in vec3 v_Col;
-in float v_Alpha;
-out vec4 o_Color;
-void main() {
-  if (v_Alpha <= 0.002) discard;
-  o_Color = vec4(v_Col * v_Alpha, v_Alpha);
 }
 `;

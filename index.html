@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Physarum 3D — Exact 2D Original &amp; 3D Filament Upgrade</title>
-  <meta name="description" content="Exact 1-to-1 copy of MaximilianKlein/physarum plus a crisp full-resolution 3D filament & volumetric upgrade. Desktop, mobile touch, and website embeddable." />
-  <meta name="theme-color" content="#080a10" />
+  <title>Physarum 3D — 2D Original &amp; 3D Depth-Cued MIP</title>
+  <meta name="description" content="Exact 1-to-1 copy of MaximilianKlein/physarum plus a true 3D Depth-Cued MIP upgrade using identical mathematics. Optimized for desktop, mobile, and website embeds." />
+  <meta name="theme-color" content="#000000" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -16,133 +16,81 @@
     <div id="webgl-fallback" class="fallback hidden" role="alert">
       <div class="fallback-card">
         <h2>WebGL2 Required</h2>
-        <p>Your browser or device does not appear to support WebGL2.</p>
+        <p>Your browser or device does not support WebGL2.</p>
         <p class="fallback-sub">Please try Chrome, Safari (iOS 15+), Edge, or Firefox with hardware acceleration enabled.</p>
       </div>
     </div>
 
-    <!-- Top-left Brand + Prominent 2D/3D Switcher -->
-    <header id="brand-hud" class="hud-brand">
-      <div class="brand-row">
-        <div class="brand-title-row">
-          <span class="brand-dot" aria-hidden="true"></span>
-          <h1>Physarum <span class="accent" id="brand-dim">3D</span></h1>
+    <!-- Minimal Zero-Cutoff Top Bar (fits comfortably even at 320px!) -->
+    <header id="top-bar" class="top-bar">
+      <div class="top-left">
+        <div class="engine-switch" role="radiogroup" aria-label="Simulation mode">
+          <button id="switch-2d" class="eng-btn" role="radio" aria-checked="false">2D</button>
+          <button id="switch-3d" class="eng-btn active" role="radio" aria-checked="true">3D</button>
         </div>
-        <div class="engine-switch" role="radiogroup" aria-label="Simulation dimension mode">
-          <button id="switch-2d" class="eng-btn" role="radio" aria-checked="false" title="Exact 1-to-1 copy of maximilianklein.github.io/physarum/">2D Original</button>
-          <button id="switch-3d" class="eng-btn active" role="radio" aria-checked="true" title="Direct 3D filament + volumetric upgrade">3D</button>
-        </div>
+        <span id="telemetry" class="fps-chip" aria-live="off">--</span>
       </div>
-      <div id="telemetry" class="telemetry" aria-live="off">Initializing…</div>
+
+      <div class="top-right">
+        <button id="btn-play" class="pill-btn icon-only active" title="Play / Pause (Space)" aria-label="Play or Pause">
+          <span id="icon-play">⏸</span>
+        </button>
+        <button id="btn-drawer-toggle" class="pill-btn" aria-expanded="false" aria-controls="control-drawer">
+          <span>⚙</span> <span class="btn-label">Controls</span>
+        </button>
+      </div>
     </header>
 
-    <!-- Quick Actions Toolbar -->
-    <div id="quick-actions" class="quick-actions" role="toolbar" aria-label="Simulation quick controls">
-      <button id="btn-play" class="icon-btn active" title="Automatic Update (Play / Pause) — Space" aria-label="Play or Pause">
-        <span id="icon-play">⏸</span>
-      </button>
-      <button id="btn-step" class="icon-btn" title="Manual Update (Step 1 Frame) — ." aria-label="Step one frame">
-        <span>⏭</span>
-      </button>
-      <button id="btn-reset" class="icon-btn" title="Reset Swarm — R" aria-label="Reset simulation">
-        <span>↻</span>
-      </button>
-      <button id="btn-autorotate" class="icon-btn active only-3d" title="Toggle Auto-Rotate" aria-label="Toggle auto rotate">
-        <span>⟳</span>
-      </button>
-      <button id="btn-screenshot" class="icon-btn" title="Save PNG Snapshot" aria-label="Save screenshot">
-        <span>📷</span>
-      </button>
-      <button id="btn-science" class="icon-btn" title="Science & Studies" aria-label="Open science and studies modal">
-        <span>📚</span>
-      </button>
-      <button id="btn-embed" class="icon-btn" title="Embed on Website" aria-label="Open embed snippet modal">
-        <span>&lt;/&gt;</span>
-      </button>
-      <button id="btn-drawer-toggle" class="icon-btn primary-toggle" title="Toggle Controls Drawer" aria-expanded="true" aria-controls="control-drawer">
-        <span>⚙</span>
-      </button>
+    <!-- Active Pointer Tool Pill (only visible when Place Food or UV Light mode is active) -->
+    <div id="active-tool-pill" class="active-tool-pill hidden">
+      <span id="active-tool-text">Tap to place food</span>
+      <button id="btn-tool-done" class="tool-done-btn">Done</button>
     </div>
 
-    <!-- Minimal Embed Corner Controls -->
+    <!-- Minimal Embed Corner Controls (?embed=1&controls=minimal) -->
     <div id="embed-controls" class="embed-controls hidden" aria-label="Embedded controls">
       <button id="embed-btn-play" class="chip-btn" title="Play / Pause">⏸</button>
       <button id="embed-btn-reset" class="chip-btn" title="Reset">↻</button>
       <button id="embed-btn-mode" class="chip-btn" title="Toggle 2D / 3D">3D</button>
-      <select id="embed-preset-select" class="chip-select only-3d" aria-label="Select preset"></select>
       <a id="embed-open-full" class="chip-link" href="./" target="_blank" rel="noopener" title="Open full viewer">↗</a>
     </div>
 
-    <!-- 3D Interaction Mode Bar -->
-    <div id="interaction-bar" class="interaction-bar only-3d" role="radiogroup" aria-label="Canvas pointer mode">
-      <button data-mode="orbit" class="mode-pill active" aria-checked="true" role="radio">
-        <span>🌀</span> <span class="label">Orbit</span>
-      </button>
-      <button data-mode="food" class="mode-pill" aria-checked="false" role="radio">
-        <span>🟡</span> <span class="label">Place Food</span>
-      </button>
-      <button data-mode="light" class="mode-pill" aria-checked="false" role="radio">
-        <span>🟣</span> <span class="label">UV Light</span>
-      </button>
-    </div>
-
-    <div id="hint-toast" class="hint-toast only-3d" aria-live="polite">Drag to orbit · Scroll / pinch to zoom · Double-tap to reset view</div>
-
-    <!-- Collapsible Control Drawer -->
-    <aside id="control-drawer" class="drawer" aria-label="Simulation Controls">
+    <!-- Unified Collapsible Controls Drawer (starts collapsed on all devices!) -->
+    <aside id="control-drawer" class="drawer collapsed" aria-label="Simulation Controls">
       <div class="drawer-header">
         <div class="drawer-handle" aria-hidden="true"></div>
         <div class="drawer-title-row">
-          <h2 id="drawer-heading">Control Lab (3D)</h2>
+          <h2 id="drawer-heading">Physarum 3D Controls</h2>
           <button id="btn-drawer-close" class="close-btn" aria-label="Close controls">✕</button>
         </div>
-        <nav class="tabs only-3d" role="tablist">
-          <button class="tab active" role="tab" aria-selected="true" data-tab="presets">Presets</button>
-          <button class="tab" role="tab" aria-selected="false" data-tab="sim">Simulation</button>
-          <button class="tab" role="tab" aria-selected="false" data-tab="bio">Biology</button>
-          <button class="tab" role="tab" aria-selected="false" data-tab="visuals">Visuals</button>
-        </nav>
       </div>
 
       <div class="drawer-body">
-        <!-- ================= 2D ORIGINAL (EXACT 1-TO-1 KLEIN) ================= -->
-        <section id="panel-2d" class="panel-2d only-2d">
-          <p class="section-note">
-            <strong>Exact 1-to-1 copy</strong> of
-            <a href="https://github.com/MaximilianKlein/physarum" target="_blank" rel="noopener" style="color:var(--accent)">MaximilianKlein/physarum</a>:
-            <code>1000×800</code>, <code>100,000</code> agents, verbatim shaders, <code>diffuseRate = 3.0</code>,
-            <code>decayRate = 0.30</code>, <code>vel = 0.3</code>.
-          </p>
+        <!-- CORE PLAYBACK (Shared) -->
+        <div class="action-strip">
+          <button id="btn-auto-update" class="action-btn active">Auto</button>
+          <button id="btn-manual-update" class="action-btn">Step</button>
+          <button id="btn-reset" class="action-btn">Reset</button>
+        </div>
 
-          <div class="control-row compact-actions">
-            <button id="k2d-manual" class="action-btn">Manual Update</button>
-            <button id="k2d-auto" class="action-btn active">Automatic Update</button>
-          </div>
-          <div class="control-row compact-actions">
-            <button id="k2d-reset" class="action-btn">Reset Original Swarm</button>
-          </div>
-
-          <div class="divider"></div>
-
+        <!-- ================= 2D ORIGINAL SLIDERS ================= -->
+        <section id="core-2d" class="core-section only-2d">
           <div class="control-row">
-            <label for="k2d-sensorOffsetDst">u_SensorOffsetDst <span class="val" id="k2d-val-sensorOffsetDst">0.097</span></label>
+            <label for="k2d-sensorOffsetDst">Sensor Offset (SO) <span class="val" id="k2d-val-sensorOffsetDst">0.097</span></label>
             <input type="range" id="k2d-sensorOffsetDst" min="1" max="200" step="1" value="97" />
           </div>
           <div class="control-row">
-            <label for="k2d-sensorSize">u_SensorSize <span class="val" id="k2d-val-sensorSize">5</span></label>
+            <label for="k2d-sensorSize">Sensor Size <span class="val" id="k2d-val-sensorSize">5</span></label>
             <input type="range" id="k2d-sensorSize" min="1" max="10" step="1" value="5" />
           </div>
           <div class="control-row">
-            <label for="k2d-sensorAngleRad">u_SensorAngleRad <span class="val" id="k2d-val-sensorAngleRad">0.91</span></label>
+            <label for="k2d-sensorAngleRad">Sensor Angle (SA) <span class="val" id="k2d-val-sensorAngleRad">0.91</span></label>
             <input type="range" id="k2d-sensorAngleRad" min="1" max="140" step="1" value="91" />
           </div>
           <div class="control-row">
-            <label for="k2d-turnSpeed">u_TurnSpeed <span class="val" id="k2d-val-turnSpeed">39775.0 * dt</span></label>
+            <label for="k2d-turnSpeed">Turn Speed <span class="val" id="k2d-val-turnSpeed">39775</span></label>
             <input type="range" id="k2d-turnSpeed" min="1" max="50000" step="1" value="39775" />
           </div>
-
-          <div class="divider"></div>
-
           <div class="control-row">
             <label class="toggle-row">
               <span>Steck Mode 😎</span>
@@ -150,221 +98,176 @@
               <span class="switch"></span>
             </label>
           </div>
-
-          <div class="divider"></div>
-          <button id="k2d-go-3d" class="action-btn active" style="width:100%;">Upgrade to 3D Filament View →</button>
         </section>
 
-        <!-- ================= 3D VOLUMETRIC & FILAMENT TABS ================= -->
-        <section id="tab-presets" class="tab-panel active only-3d" role="tabpanel">
-          <p class="section-note">
-            Direct 3D lift of <strong>MaximilianKlein/physarum</strong> rendered as crisp native-resolution
-            3D filament streaks + subtle volumetric glow.
-          </p>
-          <div id="preset-grid" class="preset-grid"></div>
-
-          <div class="divider"></div>
-          <div class="control-row compact-actions">
-            <button id="btn-auto-update" class="action-btn active">Automatic Update</button>
-            <button id="btn-manual-update" class="action-btn">Manual Update</button>
+        <!-- ================= 3D CORE SLIDERS (Matches 2D Exact Logic) ================= -->
+        <section id="core-3d" class="core-section only-3d">
+          <div class="control-row">
+            <label for="ctrl-sensorOffsetDst">Sensor Offset (SO) <span class="val" id="val-sensorOffsetDst">0.097</span></label>
+            <input type="range" id="ctrl-sensorOffsetDst" min="0.01" max="0.22" step="0.001" value="0.097" />
           </div>
-
+          <div class="control-row">
+            <label for="ctrl-sensorSize">Sensor Size <span class="val" id="val-sensorSize">5</span></label>
+            <input type="range" id="ctrl-sensorSize" min="1" max="10" step="1" value="5" />
+          </div>
+          <div class="control-row">
+            <label for="ctrl-sensorAngleRad">Sensor Angle (SA) <span class="val" id="val-sensorAngleRad">0.91 rad</span></label>
+            <input type="range" id="ctrl-sensorAngleRad" min="0.08" max="1.50" step="0.01" value="0.91" />
+          </div>
+          <div class="control-row">
+            <label for="ctrl-turnAngleRad">Turn Angle (RA) <span class="val" id="val-turnAngleRad">0.65 rad</span></label>
+            <input type="range" id="ctrl-turnAngleRad" min="0.05" max="1.55" step="0.01" value="0.65" />
+          </div>
           <div class="control-row">
             <label class="toggle-row">
-              <span>Steck Mode 😎 <small>(Klein Tribute)</small></span>
+              <span>Steck Mode 😎</span>
               <input type="checkbox" id="ctrl-steckMode" />
               <span class="switch"></span>
             </label>
           </div>
-
-          <div class="divider"></div>
-          <h3 class="subhead">Performance &amp; Volume Grid</h3>
-          <div class="control-row">
-            <label for="ctrl-gridSize">3D Trail Atlas Resolution</label>
-            <select id="ctrl-gridSize" class="select-input">
-              <option value="64">64³ (Fast — 262k voxels)</option>
-              <option value="96">96³ (Mobile / Balanced — 885k)</option>
-              <option value="128">128³ (Desktop Crisp — 2.1M)</option>
-            </select>
-          </div>
-          <div class="control-row">
-            <label for="ctrl-agentCount">3D Agents / Filaments <span class="val" id="val-agentCount">160,000</span></label>
-            <input type="range" id="ctrl-agentCount" min="20000" max="300000" step="10000" value="160000" />
-          </div>
         </section>
 
-        <section id="tab-sim" class="tab-panel only-3d" role="tabpanel">
-          <div class="control-row">
-            <label for="ctrl-sensorOffsetDst">u_SensorOffsetDst (SO) <span class="val" id="val-sensorOffsetDst">0.097</span></label>
-            <input type="range" id="ctrl-sensorOffsetDst" min="0.01" max="0.22" step="0.001" value="0.097" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-sensorSize">u_SensorSize <span class="val" id="val-sensorSize">5</span></label>
-            <input type="range" id="ctrl-sensorSize" min="1" max="10" step="1" value="5" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-sensorAngleRad">u_SensorAngleRad (SA) <span class="val" id="val-sensorAngleRad">0.91 rad (52°)</span></label>
-            <input type="range" id="ctrl-sensorAngleRad" min="0.08" max="1.50" step="0.01" value="0.91" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-turnAngleRad">Turn Angle (RA) <span class="val" id="val-turnAngleRad">0.72 rad (41°)</span></label>
-            <input type="range" id="ctrl-turnAngleRad" min="0.05" max="1.55" step="0.01" value="0.72" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-steerRandomness">Steer Stochasticity <span class="val" id="val-steerRandomness">0.80</span></label>
-            <input type="range" id="ctrl-steerRandomness" min="0" max="1" step="0.01" value="0.80" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-moveSpeed">Agent Move Speed <span class="val" id="val-moveSpeed">0.30</span></label>
-            <input type="range" id="ctrl-moveSpeed" min="0.05" max="0.60" step="0.01" value="0.30" />
-          </div>
-          <div class="divider"></div>
-          <div class="control-row">
-            <label for="ctrl-diffuseRate">Diffuse Rate <span class="val" id="val-diffuseRate">3.0</span></label>
-            <input type="range" id="ctrl-diffuseRate" min="0.5" max="9.5" step="0.1" value="3.0" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-decayRate">Decay Rate <span class="val" id="val-decayRate">0.24</span></label>
-            <input type="range" id="ctrl-decayRate" min="0.05" max="0.80" step="0.01" value="0.24" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-boundaryMode">3D Boundary Geometry</label>
-            <select id="ctrl-boundaryMode" class="select-input">
-              <option value="0">3D Cube Bounce (Klein 3D)</option>
-              <option value="1">3D Periodic Torus</option>
-              <option value="2">Bio-Dome Sphere</option>
-            </select>
-          </div>
-        </section>
+        <!-- ================= COLLAPSIBLE 3D ACCORDIONS ================= -->
+        <details class="accordion only-3d" open>
+          <summary>Presets &amp; 3D View</summary>
+          <div class="acc-body">
+            <div id="preset-grid" class="preset-grid"></div>
 
-        <section id="tab-bio" class="tab-panel only-3d" role="tabpanel">
-          <h3 class="subhead">Nutrient Chemotaxis (Nakagaki / Tero)</h3>
-          <div class="control-row compact-actions wrap">
-            <button data-food="octahedron" class="chip-action">Octahedron</button>
-            <button data-food="tokyo3d" class="chip-action">Tokyo 3D</button>
-            <button data-food="helix" class="chip-action">Helix</button>
-            <button data-food="none" class="chip-action danger">Clear Food</button>
+            <div class="control-row" style="margin-top:12px;">
+              <label for="ctrl-palette">Palette</label>
+              <select id="ctrl-palette" class="select-input">
+                <option value="0">Classic White (Klein)</option>
+                <option value="1">Steck Mode 😎 (Pale Yellow)</option>
+                <option value="2">Natural Plasmodium (Gold)</option>
+                <option value="3">Multi-Species RGB</option>
+                <option value="4">Cosmic Filament</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <label for="ctrl-boundaryMode">3D Boundary</label>
+              <select id="ctrl-boundaryMode" class="select-input">
+                <option value="0">3D Cube Bounce (Klein 3D)</option>
+                <option value="1">3D Periodic Torus</option>
+                <option value="2">Bio-Dome Sphere</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <label for="ctrl-brightness">Brightness <span class="val" id="val-brightness">1.05</span></label>
+              <input type="range" id="ctrl-brightness" min="0.4" max="2.2" step="0.05" value="1.05" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-cutawayZ">Z-Slice Cutaway <span class="val" id="val-cutawayZ">1.00</span></label>
+              <input type="range" id="ctrl-cutawayZ" min="0.10" max="1.0" step="0.01" value="1.0" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-diffuseRate">Diffuse Rate <span class="val" id="val-diffuseRate">3.0</span></label>
+              <input type="range" id="ctrl-diffuseRate" min="0.5" max="9.5" step="0.1" value="3.0" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-decayRate">Decay Rate <span class="val" id="val-decayRate">0.30</span></label>
+              <input type="range" id="ctrl-decayRate" min="0.05" max="0.80" step="0.01" value="0.30" />
+            </div>
+            <div class="control-row">
+              <label for="ctrl-moveSpeed">Move Speed <span class="val" id="val-moveSpeed">0.30</span></label>
+              <input type="range" id="ctrl-moveSpeed" min="0.08" max="0.60" step="0.01" value="0.30" />
+            </div>
+            <div class="control-row">
+              <label class="toggle-row">
+                <span>Show 3D Wireframe</span>
+                <input type="checkbox" id="ctrl-showBounds" checked />
+                <span class="switch"></span>
+              </label>
+            </div>
+            <div class="control-row">
+              <label class="toggle-row">
+                <span>Auto-Rotate Camera</span>
+                <input type="checkbox" id="ctrl-autoRotate" checked />
+                <span class="switch"></span>
+              </label>
+            </div>
+            <button id="btn-reset-cam" class="action-btn full">Reset Camera Angle</button>
           </div>
-          <div class="control-row">
-            <label for="ctrl-foodAttraction">Food Attraction <span class="val" id="val-foodAttraction">0.00</span></label>
-            <input type="range" id="ctrl-foodAttraction" min="0" max="1.2" step="0.02" value="0.0" />
-          </div>
-          <div class="control-row">
-            <label class="toggle-row">
-              <span>Show 3D Nutrient Nodes</span>
-              <input type="checkbox" id="ctrl-showFood" />
-              <span class="switch"></span>
-            </label>
-          </div>
+        </details>
 
-          <div class="divider"></div>
-          <h3 class="subhead">Shuttle Streaming (Alim et al. 2013)</h3>
-          <div class="control-row">
-            <label for="ctrl-oscillationAmp">Peristaltic Pulse Amp <span class="val" id="val-oscillationAmp">0.00</span></label>
-            <input type="range" id="ctrl-oscillationAmp" min="0" max="0.6" step="0.02" value="0.0" />
+        <details class="accordion only-3d">
+          <summary>Biology &amp; Environment</summary>
+          <div class="acc-body">
+            <div class="action-strip wrap">
+              <button id="btn-place-food" class="chip-action">Tap to Place Food</button>
+              <button id="btn-drag-light" class="chip-action">Drag UV Light</button>
+            </div>
+            <div class="action-strip wrap" style="margin-top:6px;">
+              <button data-food="octahedron" class="chip-action">Octahedron</button>
+              <button data-food="tokyo3d" class="chip-action">Tokyo 3D</button>
+              <button data-food="none" class="chip-action danger">Clear Food</button>
+            </div>
+            <div class="control-row" style="margin-top:10px;">
+              <label for="ctrl-foodAttraction">Food Attraction <span class="val" id="val-foodAttraction">0.00</span></label>
+              <input type="range" id="ctrl-foodAttraction" min="0" max="1.2" step="0.02" value="0.0" />
+            </div>
+            <div class="control-row">
+              <label class="toggle-row">
+                <span>Show Nutrient Nodes</span>
+                <input type="checkbox" id="ctrl-showFood" />
+                <span class="switch"></span>
+              </label>
+            </div>
+            <div class="control-row">
+              <label for="ctrl-oscillationAmp">Shuttle Streaming <span class="val" id="val-oscillationAmp">0.00</span></label>
+              <input type="range" id="ctrl-oscillationAmp" min="0" max="0.6" step="0.02" value="0.0" />
+            </div>
+            <div class="control-row">
+              <label class="toggle-row">
+                <span>UV Light Repeller</span>
+                <input type="checkbox" id="ctrl-lightEnabled" />
+                <span class="switch"></span>
+              </label>
+            </div>
+            <div class="control-row">
+              <label for="ctrl-numSpecies">Species Count</label>
+              <select id="ctrl-numSpecies" class="select-input">
+                <option value="1">1 Species (Pure)</option>
+                <option value="2">2 Species (Dual)</option>
+                <option value="3">3 Species (Ecosystem)</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <label class="toggle-row">
+                <span>Chemorepulsion (Turing)</span>
+                <input type="checkbox" id="ctrl-chemorepulsion" />
+                <span class="switch"></span>
+              </label>
+            </div>
           </div>
-          <div class="control-row">
-            <label for="ctrl-oscillationFreq">Contraction Frequency <span class="val" id="val-oscillationFreq">2.0</span></label>
-            <input type="range" id="ctrl-oscillationFreq" min="0.2" max="6.0" step="0.1" value="2.0" />
-          </div>
+        </details>
 
-          <div class="divider"></div>
-          <h3 class="subhead">Negative Phototaxis (UV Avoidance)</h3>
-          <div class="control-row">
-            <label class="toggle-row">
-              <span>Enable UV Light Repeller</span>
-              <input type="checkbox" id="ctrl-lightEnabled" />
-              <span class="switch"></span>
-            </label>
+        <details class="accordion">
+          <summary>Device Quality &amp; Share</summary>
+          <div class="acc-body">
+            <div class="control-row">
+              <label for="ctrl-quality">Performance Tier</label>
+              <select id="ctrl-quality" class="select-input">
+                <option value="auto">Auto (Recommended)</option>
+                <option value="mobile">Mobile / Fast (64³ / 640×512)</option>
+                <option value="desktop">Desktop Balanced (96³ / 1000×800)</option>
+                <option value="ultra">Ultra (128³)</option>
+              </select>
+            </div>
+            <div class="action-strip wrap">
+              <button id="btn-snap-png" class="chip-action">📷 Save PNG</button>
+              <button id="btn-science" class="chip-action">📚 Science</button>
+              <button id="btn-embed" class="chip-action">&lt;/&gt; Embed</button>
+            </div>
+            <div class="footer-links">
+              <a href="https://github.com/a-vip/physarum-3d" target="_blank" rel="noopener">GitHub</a>
+              <span>·</span>
+              <a href="https://maximilianklein.github.io/physarum/" target="_blank" rel="noopener">Original 2D</a>
+              <span>·</span>
+              <a href="embed-demo.html" target="_blank" rel="noopener">Embed Demo</a>
+            </div>
           </div>
-          <div class="control-row">
-            <label for="ctrl-lightRadius">UV Light Radius <span class="val" id="val-lightRadius">0.18</span></label>
-            <input type="range" id="ctrl-lightRadius" min="0.06" max="0.45" step="0.01" value="0.18" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-lightStrength">Avoidance Strength <span class="val" id="val-lightStrength">1.5</span></label>
-            <input type="range" id="ctrl-lightStrength" min="0.2" max="6.0" step="0.1" value="1.5" />
-          </div>
-
-          <div class="divider"></div>
-          <h3 class="subhead">Multi-Species &amp; Turing Regimes</h3>
-          <div class="control-row">
-            <label for="ctrl-numSpecies">Species Count</label>
-            <select id="ctrl-numSpecies" class="select-input">
-              <option value="1">1 Species (Pure Plasmodium)</option>
-              <option value="2">2 Species (Dual Network)</option>
-              <option value="3">3 Species (Ecosystem)</option>
-            </select>
-          </div>
-          <div class="control-row">
-            <label for="ctrl-crossSpeciesWeight">Cross-Species Affinity <span class="val" id="val-crossSpeciesWeight">-1.00</span></label>
-            <input type="range" id="ctrl-crossSpeciesWeight" min="-1" max="1" step="0.05" value="-1" />
-          </div>
-          <div class="control-row">
-            <label class="toggle-row">
-              <span>Chemorepulsion (Turing Mode)</span>
-              <input type="checkbox" id="ctrl-chemorepulsion" />
-              <span class="switch"></span>
-            </label>
-          </div>
-        </section>
-
-        <section id="tab-visuals" class="tab-panel only-3d" role="tabpanel">
-          <div class="control-row">
-            <label for="ctrl-palette">Color Palette</label>
-            <select id="ctrl-palette" class="select-input">
-              <option value="0">Natural Plasmodium (Amber-Gold)</option>
-              <option value="1">Steck Mode 😎 (Klein Tribute)</option>
-              <option value="2">Multi-Species Bio-Fluorescence</option>
-              <option value="3">Cosmic Filament (Polyphorm)</option>
-              <option value="4">Classic Monochrome (Klein White)</option>
-            </select>
-          </div>
-          <div class="control-row">
-            <label for="ctrl-filamentBrightness">Filament Brightness <span class="val" id="val-filamentBrightness">0.24</span></label>
-            <input type="range" id="ctrl-filamentBrightness" min="0.05" max="0.80" step="0.01" value="0.24" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-streakLength">Filament Streak Length <span class="val" id="val-streakLength">2.8</span></label>
-            <input type="range" id="ctrl-streakLength" min="0.5" max="6.0" step="0.1" value="2.8" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-volumeGlow">Volume Aura Glow <span class="val" id="val-volumeGlow">0.42</span></label>
-            <input type="range" id="ctrl-volumeGlow" min="0" max="1.6" step="0.02" value="0.42" />
-          </div>
-          <div class="control-row">
-            <label for="ctrl-cutawayZ">3D Z-Slice Cutaway <span class="val" id="val-cutawayZ">1.00</span></label>
-            <input type="range" id="ctrl-cutawayZ" min="0.08" max="1.0" step="0.01" value="1.0" />
-          </div>
-          <div class="divider"></div>
-          <div class="control-row">
-            <label class="toggle-row">
-              <span>Show Bounding Cube / Dome</span>
-              <input type="checkbox" id="ctrl-showBounds" checked />
-              <span class="switch"></span>
-            </label>
-          </div>
-          <div class="control-row">
-            <label class="toggle-row">
-              <span>Auto-Rotate Camera</span>
-              <input type="checkbox" id="ctrl-autoRotate" checked />
-              <span class="switch"></span>
-            </label>
-          </div>
-          <div class="control-row compact-actions">
-            <button id="btn-reset-cam" class="action-btn">Reset Camera</button>
-            <button id="btn-snap-png" class="action-btn">Save Snapshot</button>
-          </div>
-        </section>
+        </details>
       </div>
-
-      <footer class="drawer-footer">
-        <a href="https://github.com/a-vip/physarum-3d" target="_blank" rel="noopener">GitHub Repo</a>
-        <span>·</span>
-        <a href="https://maximilianklein.github.io/physarum/" target="_blank" rel="noopener">Original 2D</a>
-        <span>·</span>
-        <a href="embed-demo.html" target="_blank" rel="noopener">Embed Demo</a>
-      </footer>
     </aside>
 
     <!-- Science Modal -->
@@ -373,13 +276,13 @@
       <div class="modal-card">
         <div class="modal-header">
           <h2 id="science-title">Science &amp; Biological References</h2>
-          <button class="close-btn" data-close="modal-science" aria-label="Close modal">✕</button>
+          <button class="close-btn" data-close="modal-science" aria-label="Close">✕</button>
         </div>
         <div class="modal-body">
           <p class="modal-lead">
-            Toggle <strong>2D Original</strong> at the top left to run the exact 1-to-1 copy of
-            <a href="https://github.com/MaximilianKlein/physarum" target="_blank" rel="noopener">MaximilianKlein/physarum</a>,
-            or switch to <strong>3D</strong> to explore the direct 3D filament + volume lift grounded in these studies:
+            <strong>2D</strong> runs the exact shaders &amp; math of
+            <a href="https://github.com/MaximilianKlein/physarum" target="_blank" rel="noopener">MaximilianKlein/physarum</a>.
+            <strong>3D</strong> lifts that exact algorithm into 3D using Depth-Cued Maximum Intensity Projection (MIP).
           </p>
           <div id="science-list" class="science-list"></div>
         </div>
@@ -392,13 +295,13 @@
       <div class="modal-card">
         <div class="modal-header">
           <h2 id="embed-title">Embed on Your Website</h2>
-          <button class="close-btn" data-close="modal-embed" aria-label="Close modal">✕</button>
+          <button class="close-btn" data-close="modal-embed" aria-label="Close">✕</button>
         </div>
         <div class="modal-body">
           <div class="embed-options">
             <label>Mode
               <select id="embed-opt-mode" class="select-input">
-                <option value="3d">3D Filament &amp; Volume</option>
+                <option value="3d">3D (Depth-Cued MIP)</option>
                 <option value="2d">2D Original (1:1 Klein)</option>
               </select>
             </label>
@@ -408,24 +311,24 @@
             <label>Controls
               <select id="embed-opt-controls" class="select-input">
                 <option value="minimal">Minimal Corner</option>
-                <option value="full">Full Control Lab</option>
-                <option value="0">Hidden (Pure Art)</option>
+                <option value="full">Full Controls</option>
+                <option value="0">Hidden</option>
               </select>
             </label>
             <label class="toggle-inline">
-              <input type="checkbox" id="embed-opt-rotate" checked /> Auto-rotate (3D)
+              <input type="checkbox" id="embed-opt-rotate" checked /> Auto-rotate
             </label>
           </div>
           <div class="code-block-wrap">
             <div class="code-header">
-              <span>Responsive <code>&lt;iframe&gt;</code> Snippet</span>
+              <span>Responsive <code>&lt;iframe&gt;</code></span>
               <button class="copy-btn" data-copy="snippet-iframe">Copy</button>
             </div>
             <pre id="snippet-iframe" class="code-box"></pre>
           </div>
           <div class="code-block-wrap">
             <div class="code-header">
-              <span>Web Component <code>&lt;physarum-3d&gt;</code> Snippet</span>
+              <span>Web Component <code>&lt;physarum-3d&gt;</code></span>
               <button class="copy-btn" data-copy="snippet-wc">Copy</button>
             </div>
             <pre id="snippet-wc" class="code-box"></pre>

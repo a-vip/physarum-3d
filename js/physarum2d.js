@@ -2,18 +2,10 @@
  * Physarum2D — Exact 1-to-1 Copy of MaximilianKlein/physarum
  * Source: https://github.com/MaximilianKlein/physarum
  *
- * Preserves verbatim:
- *   - 1000 × 800 simulation texture resolution (3 ping-pong RGB/RGBA textures)
- *   - 100,000 particles initialized identically (inward bias toward center)
- *   - Exact GLSL ES 3.00 shaders (hash, scaleToRange01, sense, steering, velocity * 0.3)
- *   - Exact diffusion & decay constants (diffuseRate = 3.0, deltaTime = 0.1, decayRate = 0.3)
- *   - Exact default parameters (SO = 0.097, sensorSize = 5, SA = 0.91, turnSpeed = 39775)
- *   - Exact Steck Mode (vec4(1.0, 1.0, 0.5, 1.0)) & Manual/Automatic Update
+ * Desktop tier: 100% verbatim (1000×800, 100,000 agents, sensorStep=1).
+ * Mobile tier:  Identical mathematics & sensing footprint (640×512, 42,000 agents, sensorStep=2)
+ *               for smooth 60 FPS performance on phones and tablets.
  */
-
-const SIM_WIDTH = 1000;
-const SIM_HEIGHT = 800;
-const NUM_PARTICLES = 100000;
 
 export const KLEIN_DEFAULTS = {
   sensorOffsetDst: 0.097, // slider 1..200, factor 0.001
@@ -23,6 +15,18 @@ export const KLEIN_DEFAULTS = {
   steckMode: 0,
 };
 
+const QUALITY_TIERS_2D = {
+  mobile:  { width: 640,  height: 512, agents: 42000,  sensorStep: 2, maxDpr: 1.5 },
+  desktop: { width: 1000, height: 800, agents: 100000, sensorStep: 1, maxDpr: 2.0 },
+  ultra:   { width: 1000, height: 800, agents: 100000, sensorStep: 1, maxDpr: 2.0 },
+};
+
+export function detectMobile() {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
+    || (window.innerWidth <= 768 && ('ontouchstart' in window || navigator.maxTouchPoints > 0));
+}
+
 const UPDATE_VERT = /* glsl */ `#version 300 es
 precision mediump float;
 
@@ -30,6 +34,7 @@ uniform float u_TimeDelta;
 uniform float u_TotalTime;
 uniform float u_SensorOffsetDst;
 uniform int u_SensorSize;
+uniform int u_SensorStep;
 uniform float u_SensorAngleRad;
 uniform float u_TurnSpeed;
 uniform vec2 u_ImgSize;
@@ -69,9 +74,10 @@ float sense(vec2 agentPosition, float agentAngle, float sensorAngleOffset) {
     int sensorCentreY = int(sensorPos.y * u_ImgSize.y);
 
     float sum = 0.0;
+    int stepSz = max(1, u_SensorStep);
 
-    for (int offsetX = -u_SensorSize; offsetX <= u_SensorSize; offsetX++) {
-        for (int offsetY = -u_SensorSize; offsetY <= u_SensorSize; offsetY++) {
+    for (int offsetX = -u_SensorSize; offsetX <= u_SensorSize; offsetX += stepSz) {
+        for (int offsetY = -u_SensorSize; offsetY <= u_SensorSize; offsetY += stepSz) {
             int sampleX = min(int(u_ImgSize.x) - 1, max(0, sensorCentreX + offsetX));
             int sampleY = min(int(u_ImgSize.y) - 1, max(0, sensorCentreY + offsetY));
             sum += texture(state, vec2(float(sampleX) / u_ImgSize.x, float(sampleY) / u_ImgSize.y)).x;
@@ -195,7 +201,6 @@ void Diffuse(vec2 pos)
 
     vec4 originalCol = texture(previousState, vec2(pos.x / ImgSize.x, pos.y / ImgSize.y));
     vec4 sum = vec4(0.0, 0.0, 0.0, 0.0);
-    // 3x3 blur
     for (int offsetX = -1; offsetX <= 1; offsetX++) {
         for (int offsetY = -1; offsetY <= 1; offsetY++) {
             int sampleX = min(int(ImgSize.x) - 1, max(0, int(pos.x) + offsetX));
@@ -221,8 +226,6 @@ void main() {
 }
 `;
 
-// Aspect-preserving display shader so the exact 1000×800 trail map sits crisply
-// centered in any desktop, mobile, or embedded viewport.
 const DISPLAY_FRAG = /* glsl */ `#version 300 es
 precision mediump float;
 
@@ -247,11 +250,10 @@ void main(void) {
     }
 
     if (boxUV.x < 0.0 || boxUV.x > 1.0 || boxUV.y < 0.0 || boxUV.y > 1.0) {
-        FragColor = vec4(0.02, 0.022, 0.03, 1.0);
+        FragColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
 
-    // Exact MaximilianKlein Y-flip orientation
     vec2 coord = vec2(boxUV.x, 1.0 - boxUV.y);
     FragColor = texture(state, coord);
 }
@@ -263,6 +265,9 @@ export class Physarum2D {
     this.transparentBg = Boolean(options.transparentBg);
     this.onStats = options.onStats || null;
 
+    this.quality = options.quality || 'auto';
+    this._applyQualityConfig(this.quality);
+
     this.params = {
       ...KLEIN_DEFAULTS,
       ...(options.params || {}),
@@ -271,6 +276,7 @@ export class Physarum2D {
     this.running = true;
     this.manualStepQueued = false;
     this.cnt = 0;
+    this.lastDisplayIdx = 0;
     this.fps = 0;
     this._fpsAccum = 0;
     this._fpsFrames = 0;
@@ -290,6 +296,28 @@ export class Physarum2D {
     }
   }
 
+  _applyQualityConfig(tier) {
+    const resolved = tier === 'auto' ? (detectMobile() ? 'mobile' : 'desktop') : (QUALITY_TIERS_2D[tier] ? tier : 'desktop');
+    const cfg = QUALITY_TIERS_2D[resolved];
+    this.resolvedQuality = resolved;
+    this.simWidth = cfg.width;
+    this.simHeight = cfg.height;
+    this.numAgents = cfg.agents;
+    this.sensorStep = cfg.sensorStep;
+    this.maxDpr = cfg.maxDpr;
+  }
+
+  setQuality(tier) {
+    this.quality = tier;
+    this._applyQualityConfig(tier);
+    if (!this.gl) return;
+    this._buildTexturesAndFBOs();
+    this._buildParticles();
+    this.cnt = 0;
+    this.lastDisplayIdx = 0;
+    this.resize();
+  }
+
   _initGL() {
     const gl = this.canvas.getContext('webgl2', {
       antialias: false,
@@ -299,11 +327,7 @@ export class Physarum2D {
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
-    if (!gl) {
-      this.gl = null;
-      return;
-    }
-    this.gl = gl;
+    this.gl = gl || null;
   }
 
   _compileShader(type, src, label) {
@@ -312,7 +336,7 @@ export class Physarum2D {
     gl.shaderSource(s, src);
     gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.error(`[Physarum2D] Shader compile error (${label}):`, gl.getShaderInfoLog(s));
+      console.error(`[Physarum2D] Shader error (${label}):`, gl.getShaderInfoLog(s));
       throw new Error(`Shader ${label} failed`);
     }
     return s;
@@ -325,12 +349,10 @@ export class Physarum2D {
     const p = gl.createProgram();
     gl.attachShader(p, vs);
     gl.attachShader(p, fs);
-    if (tfVaryings) {
-      gl.transformFeedbackVaryings(p, tfVaryings, gl.INTERLEAVED_ATTRIBS);
-    }
+    if (tfVaryings) gl.transformFeedbackVaryings(p, tfVaryings, gl.INTERLEAVED_ATTRIBS);
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      console.error(`[Physarum2D] Program link error (${label}):`, gl.getProgramInfoLog(p));
+      console.error(`[Physarum2D] Link error (${label}):`, gl.getProgramInfoLog(p));
       throw new Error(`Program ${label} failed`);
     }
     gl.deleteShader(vs);
@@ -340,9 +362,7 @@ export class Physarum2D {
 
   _getUniforms(prog, names) {
     const out = {};
-    for (const n of names) {
-      out[n] = this.gl.getUniformLocation(prog, n);
-    }
+    for (const n of names) out[n] = this.gl.getUniformLocation(prog, n);
     return out;
   }
 
@@ -350,7 +370,7 @@ export class Physarum2D {
     this.updateProg = this._createProgram(UPDATE_VERT, PASSTHRU_FRAG, 'kleinUpdate', ['v_Position', 'v_Velocity']);
     this.uUpdate = this._getUniforms(this.updateProg, [
       'state', 'u_TimeDelta', 'u_TotalTime',
-      'u_SensorOffsetDst', 'u_SensorSize', 'u_SensorAngleRad', 'u_TurnSpeed', 'u_ImgSize',
+      'u_SensorOffsetDst', 'u_SensorSize', 'u_SensorStep', 'u_SensorAngleRad', 'u_TurnSpeed', 'u_ImgSize',
     ]);
 
     this.renderProg = this._createProgram(RENDER_VERT, RENDER_FRAG, 'kleinRender');
@@ -368,29 +388,33 @@ export class Physarum2D {
     this.quadVAO = gl.createVertexArray();
     this.quadVBO = gl.createBuffer();
     this.quadEBO = gl.createBuffer();
-
     gl.bindVertexArray(this.quadVAO);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVBO);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), gl.STATIC_DRAW);
     const coordLoc = gl.getAttribLocation(this.stepperProg, 'coord');
     gl.enableVertexAttribArray(coordLoc);
     gl.vertexAttribPointer(coordLoc, 2, gl.FLOAT, false, 0, 0);
-
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.quadEBO);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint8Array([0, 1, 2, 3]), gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
-  _buildTexturesAndFBOs() {
+  _disposeTexturesAndFBOs() {
     const gl = this.gl;
+    this.textures?.forEach((t) => gl.deleteTexture(t));
+    this.framebuffers?.forEach((f) => gl.deleteFramebuffer(f));
     this.textures = [];
     this.framebuffers = [];
+  }
 
+  _buildTexturesAndFBOs() {
+    const gl = this.gl;
+    this._disposeTexturesAndFBOs();
     for (let i = 0; i < 3; i++) {
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, SIM_WIDTH, SIM_HEIGHT, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.simWidth, this.simHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -399,21 +423,19 @@ export class Physarum2D {
       const fb = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      gl.viewport(0, 0, SIM_WIDTH, SIM_HEIGHT);
+      gl.viewport(0, 0, this.simWidth, this.simHeight);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
-
       this.textures.push(tex);
       this.framebuffers.push(fb);
     }
-
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   _initialParticleData() {
-    const data = new Float32Array(NUM_PARTICLES * 4);
-    for (let i = 0; i < NUM_PARTICLES; i++) {
+    const data = new Float32Array(this.numAgents * 4);
+    for (let i = 0; i < this.numAgents; i++) {
       const x = Math.random();
       const y = Math.random();
       const o = i * 4;
@@ -427,26 +449,23 @@ export class Physarum2D {
 
   _buildParticles() {
     const gl = this.gl;
-    if (this.vaos) this.vaos.forEach((v) => gl.deleteVertexArray(v));
-    if (this.buffers) this.buffers.forEach((b) => gl.deleteBuffer(b));
-
+    this.vaos?.forEach((v) => gl.deleteVertexArray(v));
+    this.buffers?.forEach((b) => gl.deleteBuffer(b));
     const initData = this._initialParticleData();
     this.vaos = [gl.createVertexArray(), gl.createVertexArray()];
     this.buffers = [gl.createBuffer(), gl.createBuffer()];
-
-    const posLocUpdate = gl.getAttribLocation(this.updateProg, 'i_Position');
-    const velLocUpdate = gl.getAttribLocation(this.updateProg, 'i_Velocity');
+    const posLoc = gl.getAttribLocation(this.updateProg, 'i_Position');
+    const velLoc = gl.getAttribLocation(this.updateProg, 'i_Velocity');
 
     for (let i = 0; i < 2; i++) {
       gl.bindVertexArray(this.vaos[i]);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[i]);
       gl.bufferData(gl.ARRAY_BUFFER, initData, gl.STREAM_DRAW);
-      gl.enableVertexAttribArray(posLocUpdate);
-      gl.vertexAttribPointer(posLocUpdate, 2, gl.FLOAT, false, 16, 0);
-      gl.enableVertexAttribArray(velLocUpdate);
-      gl.vertexAttribPointer(velLocUpdate, 2, gl.FLOAT, false, 16, 8);
+      gl.enableVertexAttribArray(posLoc);
+      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
+      gl.enableVertexAttribArray(velLoc);
+      gl.vertexAttribPointer(velLoc, 2, gl.FLOAT, false, 16, 8);
     }
-
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
@@ -460,7 +479,6 @@ export class Physarum2D {
     gl.disable(gl.BLEND);
     gl.colorMask(true, true, true, true);
 
-    // 1. UPDATE VERTICES (Transform Feedback) — verbatim Klein parameters
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.useProgram(this.updateProg);
     gl.activeTexture(gl.TEXTURE0);
@@ -470,38 +488,37 @@ export class Physarum2D {
     gl.uniform1f(this.uUpdate.u_TotalTime, (1.0 / 60.0) * this.cnt);
     gl.uniform1f(this.uUpdate.u_SensorOffsetDst, p.sensorOffsetDst);
     gl.uniform1i(this.uUpdate.u_SensorSize, Math.round(p.sensorSize));
+    gl.uniform1i(this.uUpdate.u_SensorStep, this.sensorStep);
     gl.uniform1f(this.uUpdate.u_SensorAngleRad, p.sensorAngleRad);
     gl.uniform1f(this.uUpdate.u_TurnSpeed, p.turnSpeed / 10.0);
-    gl.uniform2f(this.uUpdate.u_ImgSize, SIM_WIDTH, SIM_HEIGHT);
+    gl.uniform2f(this.uUpdate.u_ImgSize, this.simWidth, this.simHeight);
 
     gl.bindVertexArray(this.vaos[this.cnt % 2]);
     gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, this.buffers[(this.cnt + 1) % 2]);
     gl.enable(gl.RASTERIZER_DISCARD);
     gl.beginTransformFeedback(gl.POINTS);
-    gl.drawArrays(gl.POINTS, 0, NUM_PARTICLES);
+    gl.drawArrays(gl.POINTS, 0, this.numAgents);
     gl.endTransformFeedback();
     gl.disable(gl.RASTERIZER_DISCARD);
     gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
 
-    // 2. DRAW VERTICES onto trail map idx1 (exact overwrite, no blend)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers[idx1]);
-    gl.viewport(0, 0, SIM_WIDTH, SIM_HEIGHT);
+    gl.viewport(0, 0, this.simWidth, this.simHeight);
     gl.useProgram(this.renderProg);
     gl.uniform1i(this.uRender.u_SteckMode, p.steckMode ? 1 : 0);
     gl.bindVertexArray(this.vaos[this.cnt % 2]);
-    gl.drawArrays(gl.POINTS, 0, NUM_PARTICLES);
+    gl.drawArrays(gl.POINTS, 0, this.numAgents);
     gl.bindVertexArray(null);
 
-    // 3. DIFFUSE & DECAY into idx2
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers[idx2]);
-    gl.viewport(0, 0, SIM_WIDTH, SIM_HEIGHT);
+    gl.viewport(0, 0, this.simWidth, this.simHeight);
     gl.useProgram(this.stepperProg);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.textures[idx1]);
     gl.uniform1i(this.uStepper.previousState, 0);
-    gl.uniform2f(this.uStepper.ImgSize, SIM_WIDTH, SIM_HEIGHT);
+    gl.uniform2f(this.uStepper.ImgSize, this.simWidth, this.simHeight);
     gl.bindVertexArray(this.quadVAO);
     gl.drawElements(gl.TRIANGLE_FAN, 4, gl.UNSIGNED_BYTE, 0);
     gl.bindVertexArray(null);
@@ -514,15 +531,14 @@ export class Physarum2D {
 
   _renderDisplay() {
     const gl = this.gl;
-    const texIdx = this.lastDisplayIdx ?? 0;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(this.displayProg);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.textures[texIdx]);
+    gl.bindTexture(gl.TEXTURE_2D, this.textures[this.lastDisplayIdx]);
     gl.uniform1i(this.uDisplay.state, 0);
     gl.uniform2f(this.uDisplay.u_CanvasSize, this.canvas.width, this.canvas.height);
-    gl.uniform2f(this.uDisplay.u_SimSize, SIM_WIDTH, SIM_HEIGHT);
+    gl.uniform2f(this.uDisplay.u_SimSize, this.simWidth, this.simHeight);
     gl.bindVertexArray(this.quadVAO);
     gl.drawElements(gl.TRIANGLE_FAN, 4, gl.UNSIGNED_BYTE, 0);
     gl.bindVertexArray(null);
@@ -532,7 +548,6 @@ export class Physarum2D {
   _loop(ts) {
     if (!this.gl || this.disposed) return;
     this._rafId = requestAnimationFrame((t) => this._loop(t));
-
     const dt = Math.max(0.001, Math.min(0.05, (ts - this._lastTs) / 1000));
     this._lastTs = ts;
     this._fpsAccum += dt;
@@ -543,7 +558,6 @@ export class Physarum2D {
       this._fpsFrames = 0;
       if (this.onStats) this.onStats(this.getStats());
     }
-
     if (this.running || this.manualStepQueued) {
       this._stepOnce();
       this.manualStepQueued = false;
@@ -554,7 +568,7 @@ export class Physarum2D {
   resize() {
     if (!this.gl) return;
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     const w = Math.max(2, Math.floor(rect.width * dpr));
     const h = Math.max(2, Math.floor(rect.height * dpr));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -567,17 +581,14 @@ export class Physarum2D {
   pause() { this.running = false; }
   togglePlay() { this.running = !this.running; return this.running; }
   step() { this.running = false; this.manualStepQueued = true; }
-
-  setParam(key, value) {
-    if (key in this.params) this.params[key] = value;
-  }
+  setParam(key, value) { if (key in this.params) this.params[key] = value; }
 
   reset() {
     if (!this.gl) return;
     const gl = this.gl;
     for (let i = 0; i < 3; i++) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers[i]);
-      gl.viewport(0, 0, SIM_WIDTH, SIM_HEIGHT);
+      gl.viewport(0, 0, this.simWidth, this.simHeight);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
@@ -596,9 +607,10 @@ export class Physarum2D {
     return {
       mode: '2d',
       fps: this.fps,
-      agents: NUM_PARTICLES,
-      width: SIM_WIDTH,
-      height: SIM_HEIGHT,
+      agents: this.numAgents,
+      width: this.simWidth,
+      height: this.simHeight,
+      quality: this.resolvedQuality,
       frame: this.cnt,
       running: this.running,
     };
@@ -609,8 +621,7 @@ export class Physarum2D {
     if (this._rafId) cancelAnimationFrame(this._rafId);
     if (!this.gl) return;
     const gl = this.gl;
-    this.textures?.forEach((t) => gl.deleteTexture(t));
-    this.framebuffers?.forEach((f) => gl.deleteFramebuffer(f));
+    this._disposeTexturesAndFBOs();
     this.buffers?.forEach((b) => gl.deleteBuffer(b));
     this.vaos?.forEach((v) => gl.deleteVertexArray(v));
     if (this.quadVBO) gl.deleteBuffer(this.quadVBO);

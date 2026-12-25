@@ -1,13 +1,13 @@
 /**
- * Physarum3D — Direct 3D Lift of MaximilianKlein/physarum
+ * Physarum3D — Exact 3D Lift of MaximilianKlein/physarum
  *
  * Uses:
- *   - 3D RGBA8 tiled volume atlas (128³ desktop / 96³ mobile / 64³ fast)
- *   - gl.blendEquation(gl.MAX) full 1.0 deposit (matches Klein brightness exactly!)
- *   - Exact Klein linear diffusion (diffuseRate=3.0 -> 30%) & decay (-0.024/frame)
- *   - Dual-layer crisp rendering:
- *       1. Subtle translucent volumetric trail aura + wireframe/bio-dome + food/UV orbs
- *       2. Full-resolution instanced 3D filament streaks (gl.LINES, all agents!)
+ *   - Compact 10-float (40-byte) Transform Feedback agent buffer (pos + vel + meta)
+ *   - Adaptive cross-device quality tiers (mobile: 64³/26k/56 steps, desktop: 96³/72k/96 steps, ultra: 128³/130k/120 steps)
+ *   - gl.blendEquation(gl.MAX) full 1.0 deposit into RGBA8 3D volume atlas
+ *   - Exact Klein linear diffusion (diffuseRate=3.0) & decay (decayRate=0.30)
+ *   - Single clean hero render pass: Depth-Cued Maximum Intensity Projection (MIP)
+ *     + Soft Front-to-Back Occlusion (pure black contrast, razor-sharp branching veins!)
  */
 
 import {
@@ -18,38 +18,42 @@ import {
   PARTICLE_DEPOSIT_FRAG,
   VOLUME_DIFFUSE_FRAG,
   VOLUME_RAYMARCH_FRAG,
-  FILAMENT_RENDER_VERT,
-  FILAMENT_RENDER_FRAG,
 } from './shaders.js';
 import { PRESETS, FOOD_LAYOUTS } from './presets.js';
 import { OrbitCamera } from './camera.js';
+import { detectMobile } from './physarum2d.js';
 
 const ATLAS_LAYOUTS = {
-  64: { tilesX: 8, tilesY: 8 },   // 512 × 512
-  96: { tilesX: 12, tilesY: 8 },  // 1152 × 768
-  128: { tilesX: 16, tilesY: 8 }, // 2048 × 1024
+  64:  { tilesX: 8,  tilesY: 8  }, // 512 × 512
+  96:  { tilesX: 12, tilesY: 8  }, // 1152 × 768
+  128: { tilesX: 16, tilesY: 8  }, // 2048 × 1024
 };
 
-// 13 floats = 52 bytes per agent: pos(3) + prevPos(3) + vel(3) + meta(4)
-const FLOATS_PER_AGENT = 13;
+export const QUALITY_TIERS_3D = {
+  mobile:  { gridSize: 64,  numAgents: 26000,  raySteps: 56,  fastSense: 1, maxCanvasDim: 760,  maxDpr: 1.25 },
+  desktop: { gridSize: 96,  numAgents: 72000,  raySteps: 96,  fastSense: 0, maxCanvasDim: 1280, maxDpr: 1.5  },
+  ultra:   { gridSize: 128, numAgents: 130000, raySteps: 120, fastSense: 0, maxCanvasDim: 1600, maxDpr: 2.0  },
+};
+
+const FLOATS_PER_AGENT = 10; // pos(3) + vel(3) + meta(4)
 const BYTES_PER_AGENT = FLOATS_PER_AGENT * 4;
 const MAX_FOOD_NODES = 16;
-
-export function isMobileDevice() {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
-    || (window.innerWidth <= 768 && ('ontouchstart' in window || navigator.maxTouchPoints > 0));
-}
 
 export class Physarum3D {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
-    this.mobile = isMobileDevice();
     this.transparentBg = Boolean(options.transparentBg);
+    this.onStats = options.onStats || null;
 
-    this.gridSize = normalizeGridSize(options.gridSize ?? (this.mobile ? 96 : 128));
-    this.numAgents = Math.max(5000, Math.min(350000, Number(options.numAgents ?? (this.mobile ? 75000 : 160000))));
-    this.raySteps = this.mobile ? 40 : 56;
+    this.quality = options.quality || 'auto';
+    this._applyQualityConfig(this.quality);
+
+    if (options.gridSize && ATLAS_LAYOUTS[Number(options.gridSize)]) {
+      this.gridSize = Number(options.gridSize);
+    }
+    if (options.numAgents) {
+      this.numAgents = Math.max(5000, Math.min(250000, Math.round(Number(options.numAgents))));
+    }
 
     this.currentPresetId = options.preset && PRESETS[options.preset] ? options.preset : 'klein3d';
     this.params = { ...PRESETS[this.currentPresetId].params };
@@ -79,7 +83,7 @@ export class Physarum3D {
     this._volIdx = 0;
     this.isDragging = false;
     this.contextLost = false;
-    this.onStats = options.onStats || null;
+    this.disposed = false;
 
     this._initGL();
     if (this.gl) {
@@ -95,22 +99,41 @@ export class Physarum3D {
     }
   }
 
+  _applyQualityConfig(tier) {
+    const resolved = tier === 'auto'
+      ? (detectMobile() ? 'mobile' : 'desktop')
+      : (QUALITY_TIERS_3D[tier] ? tier : 'desktop');
+    const cfg = QUALITY_TIERS_3D[resolved];
+    this.resolvedQuality = resolved;
+    this.gridSize = cfg.gridSize;
+    this.numAgents = cfg.numAgents;
+    this.raySteps = cfg.raySteps;
+    this.fastSense = cfg.fastSense;
+    this.maxCanvasDim = cfg.maxCanvasDim;
+    this.maxDpr = cfg.maxDpr;
+  }
+
+  setQuality(tier) {
+    this.quality = tier;
+    this._applyQualityConfig(tier);
+    if (!this.gl) return;
+    this._buildVolumeBuffers();
+    this._buildAgentBuffers(PRESETS[this.currentPresetId]?.spawnPattern || 'cube');
+    this.frameCount = 0;
+    this.resize();
+  }
+
   _initGL() {
     const gl = this.canvas.getContext('webgl2', {
-      antialias: true,
+      antialias: false,
       alpha: this.transparentBg,
       depth: false,
       stencil: false,
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
-    if (!gl) {
-      this.gl = null;
-      this.error = 'WebGL2 is not supported on this browser or device.';
-      return;
-    }
-    this.gl = gl;
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    this.gl = gl || null;
+    if (gl) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   }
 
   _compileShader(type, src, label) {
@@ -119,9 +142,8 @@ export class Physarum3D {
     gl.shaderSource(s, src);
     gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(s);
-      console.error(`[Physarum3D] Shader compile error (${label}):`, log);
-      throw new Error(`Shader ${label} failed: ${log}`);
+      console.error(`[Physarum3D] Shader error (${label}):`, gl.getShaderInfoLog(s));
+      throw new Error(`Shader ${label} failed`);
     }
     return s;
   }
@@ -133,14 +155,11 @@ export class Physarum3D {
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
-    if (tfVaryings) {
-      gl.transformFeedbackVaryings(prog, tfVaryings, gl.INTERLEAVED_ATTRIBS);
-    }
+    if (tfVaryings) gl.transformFeedbackVaryings(prog, tfVaryings, gl.INTERLEAVED_ATTRIBS);
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      const log = gl.getProgramInfoLog(prog);
-      console.error(`[Physarum3D] Program link error (${label}):`, log);
-      throw new Error(`Program ${label} failed: ${log}`);
+      console.error(`[Physarum3D] Link error (${label}):`, gl.getProgramInfoLog(prog));
+      throw new Error(`Program ${label} failed`);
     }
     gl.deleteShader(vs);
     gl.deleteShader(fs);
@@ -158,13 +177,13 @@ export class Physarum3D {
       PARTICLE_UPDATE_VERT,
       PASSTHRU_FRAG,
       'particleUpdate',
-      ['v_Position', 'v_PrevPosition', 'v_Velocity', 'v_Meta']
+      ['v_Position', 'v_Velocity', 'v_Meta']
     );
     this.uUpdate = this._getUniforms(this.updateProg, [
       'u_Volume', 'u_GridSize', 'u_Tiles',
       'u_TimeDelta', 'u_TotalTime', 'u_MoveSpeed',
       'u_SensorOffsetDst', 'u_SensorSize', 'u_SensorAngleRad',
-      'u_TurnAngleRad', 'u_SteerRandomness',
+      'u_TurnAngleRad', 'u_SteerRandomness', 'u_FastSense',
       'u_BoundaryMode', 'u_NumSpecies', 'u_CrossSpeciesWeight', 'u_Chemorepulsion',
       'u_FoodAttraction', 'u_OscillationAmp', 'u_OscillationFreq',
       'u_LightEnabled', 'u_LightPos', 'u_LightRadius', 'u_LightStrength',
@@ -185,17 +204,10 @@ export class Physarum3D {
     this.uRaymarch = this._getUniforms(this.raymarchProg, [
       'u_Volume', 'u_GridSize', 'u_Tiles', 'u_BoundaryMode',
       'u_Resolution', 'u_CamPos', 'u_CamBasis', 'u_FovTan', 'u_Time',
-      'u_RaySteps', 'u_VolumeGlow', 'u_CutawayZ',
+      'u_RaySteps', 'u_Brightness', 'u_CutawayZ',
       'u_Palette', 'u_ShowBounds', 'u_TransparentBg', 'u_ShowFood',
       'u_NumFoodNodes', 'u_FoodNodes',
       'u_LightEnabled', 'u_LightPos', 'u_LightRadius',
-    ]);
-
-    this.filamentProg = this._createProgram(FILAMENT_RENDER_VERT, FILAMENT_RENDER_FRAG, 'filamentRender');
-    this.uFilament = this._getUniforms(this.filamentProg, [
-      'u_CamPos', 'u_CamBasis', 'u_FovTan', 'u_Aspect',
-      'u_CutawayZ', 'u_StreakLength', 'u_FilamentBrightness',
-      'u_NumSpecies', 'u_Palette',
     ]);
 
     this.emptyVAO = this.gl.createVertexArray();
@@ -250,17 +262,14 @@ export class Physarum3D {
     const gl = this.gl;
     this.agentBuffers?.forEach((b) => gl.deleteBuffer(b));
     this.agentVAOs?.forEach((v) => gl.deleteVertexArray(v));
-    this.filamentVAOs?.forEach((v) => gl.deleteVertexArray(v));
     this.agentBuffers = [];
     this.agentVAOs = [];
-    this.filamentVAOs = [];
   }
 
   _generateInitialAgents(spawnPattern = 'cube') {
     const n = this.numAgents;
     const data = new Float32Array(n * FLOATS_PER_AGENT);
     const numSpecies = Math.max(1, Math.min(3, Math.round(this.params.numSpecies || 1)));
-    const initStep = 0.30 / 60.0;
 
     for (let i = 0; i < n; i++) {
       const o = i * FLOATS_PER_AGENT;
@@ -282,6 +291,7 @@ export class Physarum3D {
         pz = 0.5 + pDir[2] * r;
         dx = -pDir[0]; dy = -pDir[1]; dz = -pDir[2];
       } else {
+        // Exact 3D version of MaximilianKlein/physarum inward initialization
         px = Math.random();
         py = Math.random();
         pz = Math.random();
@@ -291,21 +301,16 @@ export class Physarum3D {
       }
 
       const len = Math.hypot(dx, dy, dz) || 1;
-      dx /= len; dy /= len; dz /= len;
-
       data[o + 0] = px;
       data[o + 1] = py;
       data[o + 2] = pz;
-      data[o + 3] = px - dx * initStep;
-      data[o + 4] = py - dy * initStep;
-      data[o + 5] = pz - dz * initStep;
-      data[o + 6] = dx;
-      data[o + 7] = dy;
-      data[o + 8] = dz;
-      data[o + 9] = numSpecies > 1 ? (i % numSpecies) : 0;
-      data[o + 10] = Math.random();
-      data[o + 11] = 0.25;
-      data[o + 12] = Math.random();
+      data[o + 3] = dx / len;
+      data[o + 4] = dy / len;
+      data[o + 5] = dz / len;
+      data[o + 6] = numSpecies > 1 ? (i % numSpecies) : 0;
+      data[o + 7] = Math.random();
+      data[o + 8] = 0.8;
+      data[o + 9] = Math.random();
     }
     return data;
   }
@@ -317,35 +322,17 @@ export class Physarum3D {
     const data = this._generateInitialAgents(spawnPattern);
     this.agentBuffers = [gl.createBuffer(), gl.createBuffer()];
     this.agentVAOs = [gl.createVertexArray(), gl.createVertexArray()];
-    this.filamentVAOs = [gl.createVertexArray(), gl.createVertexArray()];
 
     for (let i = 0; i < 2; i++) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.agentBuffers[i]);
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-
       gl.bindVertexArray(this.agentVAOs[i]);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 3, gl.FLOAT, false, BYTES_PER_AGENT, 0);
       gl.enableVertexAttribArray(1);
       gl.vertexAttribPointer(1, 3, gl.FLOAT, false, BYTES_PER_AGENT, 12);
       gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, BYTES_PER_AGENT, 24);
-      gl.enableVertexAttribArray(3);
-      gl.vertexAttribPointer(3, 4, gl.FLOAT, false, BYTES_PER_AGENT, 36);
-
-      gl.bindVertexArray(this.filamentVAOs[i]);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, BYTES_PER_AGENT, 0);
-      gl.vertexAttribDivisor(0, 1);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, BYTES_PER_AGENT, 12);
-      gl.vertexAttribDivisor(1, 1);
-      gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, BYTES_PER_AGENT, 24);
-      gl.vertexAttribDivisor(2, 1);
-      gl.enableVertexAttribArray(3);
-      gl.vertexAttribPointer(3, 4, gl.FLOAT, false, BYTES_PER_AGENT, 36);
-      gl.vertexAttribDivisor(3, 1);
+      gl.vertexAttribPointer(2, 4, gl.FLOAT, false, BYTES_PER_AGENT, 24);
     }
 
     gl.bindVertexArray(null);
@@ -385,10 +372,10 @@ export class Physarum3D {
     const readVol = this._volIdx;
     const writeVol = 1 - readVol;
     const dt = 1.0 / 60.0;
-
     const foodCount = this._syncFoodUniform();
     const p = this.params;
 
+    // 1. UPDATE AGENTS (Transform Feedback)
     gl.disable(gl.BLEND);
     gl.colorMask(true, true, true, true);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -406,6 +393,7 @@ export class Physarum3D {
     gl.uniform1f(this.uUpdate.u_SensorAngleRad, p.sensorAngleRad);
     gl.uniform1f(this.uUpdate.u_TurnAngleRad, p.turnAngleRad);
     gl.uniform1f(this.uUpdate.u_SteerRandomness, p.steerRandomness);
+    gl.uniform1f(this.uUpdate.u_FastSense, this.fastSense ? 1.0 : 0.0);
     gl.uniform1i(this.uUpdate.u_BoundaryMode, Math.round(p.boundaryMode));
     gl.uniform1i(this.uUpdate.u_NumSpecies, Math.round(p.numSpecies));
     gl.uniform1f(this.uUpdate.u_CrossSpeciesWeight, p.crossSpeciesWeight);
@@ -429,7 +417,7 @@ export class Physarum3D {
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
 
-    // DEPOSIT FULL 1.0 TRAIL VIA gl.MAX
+    // 2. DEPOSIT FULL 1.0 TRAIL VIA gl.MAX
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.volumeFBO[readVol]);
     gl.viewport(0, 0, this.atlasWidth, this.atlasHeight);
     gl.colorMask(true, true, true, false);
@@ -447,7 +435,7 @@ export class Physarum3D {
     gl.disable(gl.BLEND);
     gl.colorMask(true, true, true, true);
 
-    // 3D DIFFUSE & LINEAR DECAY
+    // 3. 3D DIFFUSE & LINEAR DECAY
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.volumeFBO[writeVol]);
     gl.viewport(0, 0, this.atlasWidth, this.atlasHeight);
     gl.useProgram(this.diffuseProg);
@@ -481,20 +469,17 @@ export class Physarum3D {
 
   _renderFrame() {
     const gl = this.gl;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
     const p = this.params;
     const foodCount = this._syncFoodUniform();
     const paletteId = p.steckMode ? 1 : Math.round(p.palette);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, w, h);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     if (this.transparentBg) {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
-    // LAYER 1: Subtle Volumetric Aura + Bounds + Food/UV Orbs
     gl.disable(gl.BLEND);
     gl.useProgram(this.raymarchProg);
     gl.activeTexture(gl.TEXTURE0);
@@ -503,13 +488,13 @@ export class Physarum3D {
     gl.uniform1i(this.uRaymarch.u_GridSize, this.gridSize);
     gl.uniform2i(this.uRaymarch.u_Tiles, this.tilesX, this.tilesY);
     gl.uniform1i(this.uRaymarch.u_BoundaryMode, Math.round(p.boundaryMode));
-    gl.uniform2f(this.uRaymarch.u_Resolution, w, h);
+    gl.uniform2f(this.uRaymarch.u_Resolution, this.canvas.width, this.canvas.height);
     gl.uniform3fv(this.uRaymarch.u_CamPos, this.camera.position);
     gl.uniformMatrix3fv(this.uRaymarch.u_CamBasis, false, this.camera.basis);
     gl.uniform1f(this.uRaymarch.u_FovTan, this.camera.fovTan);
     gl.uniform1f(this.uRaymarch.u_Time, this.totalTime);
     gl.uniform1i(this.uRaymarch.u_RaySteps, this.raySteps);
-    gl.uniform1f(this.uRaymarch.u_VolumeGlow, p.volumeGlow);
+    gl.uniform1f(this.uRaymarch.u_Brightness, p.brightness);
     gl.uniform1f(this.uRaymarch.u_CutawayZ, p.cutawayZ);
     gl.uniform1i(this.uRaymarch.u_Palette, paletteId);
     gl.uniform1f(this.uRaymarch.u_ShowBounds, p.showBounds ? 1.0 : 0.0);
@@ -520,30 +505,11 @@ export class Physarum3D {
     gl.uniform1f(this.uRaymarch.u_LightEnabled, p.lightEnabled ? 1.0 : 0.0);
     gl.uniform3f(this.uRaymarch.u_LightPos, this.lightPos[0], this.lightPos[1], this.lightPos[2]);
     gl.uniform1f(this.uRaymarch.u_LightRadius, p.lightRadius);
+
     gl.bindVertexArray(this.emptyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
-
-    // LAYER 2: Crisp Full-Resolution Instanced 3D Filament Streaks
-    gl.enable(gl.BLEND);
-    gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.useProgram(this.filamentProg);
-    gl.uniform3fv(this.uFilament.u_CamPos, this.camera.position);
-    gl.uniformMatrix3fv(this.uFilament.u_CamBasis, false, this.camera.basis);
-    gl.uniform1f(this.uFilament.u_FovTan, this.camera.fovTan);
-    gl.uniform1f(this.uFilament.u_Aspect, w / Math.max(1, h));
-    gl.uniform1f(this.uFilament.u_CutawayZ, p.cutawayZ);
-    gl.uniform1f(this.uFilament.u_StreakLength, p.streakLength);
-    gl.uniform1f(this.uFilament.u_FilamentBrightness, p.filamentBrightness);
-    gl.uniform1i(this.uFilament.u_NumSpecies, Math.round(p.numSpecies));
-    gl.uniform1i(this.uFilament.u_Palette, paletteId);
-
-    gl.bindVertexArray(this.filamentVAOs[this._pingPong]);
-    gl.drawArraysInstanced(gl.LINES, 0, 2, this.numAgents);
-    gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
   }
 
   _loop(ts) {
@@ -588,9 +554,12 @@ export class Physarum3D {
   resize() {
     if (!this.gl) return;
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, this.mobile ? 1.5 : 2.0);
-    const w = Math.max(2, Math.floor(rect.width * dpr));
-    const h = Math.max(2, Math.floor(rect.height * dpr));
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    let w = Math.max(2, Math.floor(rect.width * dpr));
+    let h = Math.max(2, Math.floor(rect.height * dpr));
+    const scale = Math.min(1, this.maxCanvasDim / Math.max(w, h));
+    w = Math.max(2, Math.floor(w * scale));
+    h = Math.max(2, Math.floor(h * scale));
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -638,21 +607,6 @@ export class Physarum3D {
     }
   }
 
-  setResolution(newGridSize) {
-    const g = normalizeGridSize(newGridSize);
-    if (!this.gl || g === this.gridSize) return;
-    this.gridSize = g;
-    this._buildVolumeBuffers();
-    this._buildAgentBuffers(PRESETS[this.currentPresetId]?.spawnPattern || 'cube');
-  }
-
-  setAgentCount(count) {
-    const n = Math.max(5000, Math.min(350000, Math.round(Number(count) || 160000)));
-    if (!this.gl || n === this.numAgents) return;
-    this.numAgents = n;
-    this._buildAgentBuffers(PRESETS[this.currentPresetId]?.spawnPattern || 'cube');
-  }
-
   setFoodLayout(layoutName) {
     const src = FOOD_LAYOUTS[layoutName] || [];
     this.foodNodes = src.map((n) => ({ x: n.x, y: n.y, z: n.z, r: n.r }));
@@ -662,9 +616,7 @@ export class Physarum3D {
     if (this.foodNodes.length >= MAX_FOOD_NODES) this.foodNodes.shift();
     this.foodNodes.push({ x, y, z, r });
     this.params.showFood = 1;
-    if (this.params.foodAttraction < 0.12) {
-      this.params.foodAttraction = 0.28;
-    }
+    if (this.params.foodAttraction < 0.12) this.params.foodAttraction = 0.28;
   }
 
   clearFoodNodes() { this.foodNodes = []; }
@@ -687,9 +639,7 @@ export class Physarum3D {
       fps: this.fps,
       agents: this.numAgents,
       gridSize: this.gridSize,
-      voxels: this.gridSize * this.gridSize * this.gridSize,
-      precision: 'RGBA8+MAX',
-      foodNodes: this.foodNodes.length,
+      quality: this.resolvedQuality,
       frame: this.frameCount,
       running: this.running,
     };
@@ -705,16 +655,9 @@ export class Physarum3D {
     this._disposeVolumeBuffers();
     this._disposeAgentBuffers();
     if (this.emptyVAO) gl.deleteVertexArray(this.emptyVAO);
-    [this.updateProg, this.depositProg, this.diffuseProg, this.raymarchProg, this.filamentProg]
+    [this.updateProg, this.depositProg, this.diffuseProg, this.raymarchProg]
       .forEach((pr) => pr && gl.deleteProgram(pr));
   }
-}
-
-function normalizeGridSize(val) {
-  const n = Number(val);
-  if (n <= 64) return 64;
-  if (n >= 128) return 128;
-  return 96;
 }
 
 function randomUnitVec3() {
